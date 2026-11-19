@@ -3441,6 +3441,69 @@ idle_timer_report (gpointer user_data)
     return G_SOURCE_REMOVE;
 }
 
+
+static void
+nemo_view_auto_calculate_sizes (NemoView *view)
+{
+    GList *files;
+    char *uri, *path;
+    GFile *location;
+
+    if (view->details->model == NULL)
+        return;
+
+    uri = nemo_view_get_uri (view);
+    if (uri == NULL)
+        return;
+
+    location = g_file_new_for_uri (uri);
+    g_free (uri);
+
+    path = g_file_is_native (location)
+        ? g_file_get_path (location) : NULL;
+    g_object_unref (location);
+
+    if (path == NULL)
+        return;
+
+    gboolean excluded =
+        g_strcmp0 (path, "/") == 0 ||
+        g_strcmp0 (path, "/proc") == 0 ||
+        g_str_has_prefix (path, "/proc/") ||
+        g_strcmp0 (path, "/sys") == 0 ||
+        g_str_has_prefix (path, "/sys/") ||
+        g_strcmp0 (path, "/dev") == 0 ||
+        g_str_has_prefix (path, "/dev/");
+
+    g_free (path);
+    if (excluded)
+        return;
+
+    files = nemo_directory_get_file_list (view->details->model);
+
+    for (GList *item = files; item != NULL; item = item->next) {
+        NemoFile *file = item->data;
+
+        if (!nemo_file_is_directory (file) ||
+            nemo_file_is_parent_entry (file) ||
+            !nemo_view_should_show_file (view, file) ||
+            file->details->calculated_size_pending)
+            continue;
+
+        if (g_list_find (view->details->directory_size_requests,
+                         file) != NULL)
+            continue;
+
+        view->details->directory_size_requests =
+            g_list_prepend (view->details->directory_size_requests,
+                            nemo_file_ref (file));
+
+        nemo_file_calculate_directory_size (file);
+    }
+
+    nemo_file_list_free (files);
+}
+
 static void
 done_loading (NemoView *view,
 	      gboolean all_files_seen)
@@ -3493,6 +3556,8 @@ done_loading (NemoView *view,
 	}
 
 	view->details->loading = FALSE;
+	if (all_files_seen && view->details->window != NULL)
+		nemo_view_auto_calculate_sizes (view);
 	g_signal_emit (view, signals[END_LOADING], 0, all_files_seen);
 
     if (g_getenv("NEMO_BENCHMARK_LOADING")) {
