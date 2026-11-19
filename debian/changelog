@@ -1,3 +1,13 @@
+nemo (6.6.3+zena.smpl1.4.104+driocan1) zena; urgency=medium
+
+  * Unofficial Nemo SMPL edition for Linux Mint Zena.
+  * Fix desktop icon container structure layout.
+  * Add automatic folder size calculation.
+  * Show file icons for scripts and executables in the preview pane.
+  * Disable optional ProjectM support for the Zena build.
+
+ -- lucifero <183621377+driocan@users.noreply.github.com>  Thu, 19 Nov 2026 11:46:30 +0100
+
 nemo (6.6.3) zena; urgency=medium
 
   [ Michael Webster ]
