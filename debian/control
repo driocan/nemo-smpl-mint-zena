@@ -44,7 +44,6 @@ Build-Depends:
  libmd4c-html0-dev (>= 0.4.8),
  libpango1.0-dev (>= 1.44.0),
  libpoppler-glib-dev (>= 21.12),
- libprojectm4-dev (>= 4.1),
  libraw-dev (>= 0.20),
  libsqlite3-dev (>= 3.8.2),
  libx11-dev,
