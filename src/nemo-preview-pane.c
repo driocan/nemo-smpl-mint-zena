@@ -331,6 +331,27 @@ thumbnail_ready_cb (GObject *source, GAsyncResult *result, gpointer user_data)
 #endif /* NEMO_SMPL */
 
 static void
+show_executable_icon_preview (NemoPreviewPane *self, NemoFile *file)
+{
+    GIcon *icon;
+
+    gtk_widget_hide (self->info_error_label);
+
+    icon = nemo_file_get_gicon (file, NEMO_FILE_ICON_FLAGS_NONE);
+    if (icon != NULL) {
+        gtk_image_set_from_gicon (GTK_IMAGE (self->info_icon),
+                                 icon, GTK_ICON_SIZE_DIALOG);
+        g_object_unref (icon);
+    } else {
+        gtk_image_set_from_icon_name (GTK_IMAGE (self->info_icon),
+                                      "application-x-executable",
+                                      GTK_ICON_SIZE_DIALOG);
+    }
+
+    gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "info");
+}
+
+static void
 show_info_preview (NemoPreviewPane *self, NemoFile *file)
 {
 	GIcon *icon;
@@ -1049,6 +1070,14 @@ refresh_file_preview (NemoPreviewPane *self, NemoFile *file)
 #endif
 
 	GFile *location = nemo_file_get_location (file);
+	g_autofree char *basename = g_file_get_basename (location);
+
+	gboolean is_script_or_launcher = basename != NULL &&
+	    (g_str_has_suffix (basename, ".sh") ||
+	     g_str_has_suffix (basename, ".desktop") ||
+	     g_str_has_suffix (basename, ".AppImage") ||
+	     g_str_has_suffix (basename, ".appimage"));
+
 	if (nemo_file_is_directory (file)) {
 		show_info_preview (self, file);
 	} else if (nemo_document_viewer_supports_file (location, mime)) {
@@ -1064,6 +1093,10 @@ refresh_file_preview (NemoPreviewPane *self, NemoFile *file)
 #endif
 	} else if (nemo_preview_mime_is_image (mime)) {
 		load_image_preview (self, file);
+	} else if (nemo_file_get_file_type (file) == G_FILE_TYPE_REGULAR &&
+	           (nemo_file_is_executable (file) ||
+	            is_script_or_launcher)) {
+		show_executable_icon_preview (self, file);
 	} else if (nemo_preview_mime_is_text (mime)) {
 		load_paged_preview (self, file, NEMO_VIEWER_MODE_TEXT);
 	} else if (nemo_file_get_file_type (file) == G_FILE_TYPE_REGULAR) {
