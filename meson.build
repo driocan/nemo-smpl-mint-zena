@@ -232,6 +232,9 @@ nemo_definitions =  [
 
 po_subdir = join_paths(meson.project_source_root(), 'po')
 
+hardening_python = find_program('python3')
+hardening_runner = files('test/run-isolated-regression.py')
+
 subdir('cut-n-paste-code/libegg')
 subdir('data')
 subdir('eel')

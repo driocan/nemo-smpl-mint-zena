@@ -1,0 +1,76 @@
+name: Validate Nemo SMPL for Mint Zena
+
+on:
+  push:
+    branches:
+      - codex/zena-stability-rc
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zena-rc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  noble-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Noble and Zena dependencies
+        shell: bash
+        run: |
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          mint=https://ftp.fau.de/mint/packages
+          curl --fail --silent --show-error --location \
+            "$mint/pool/main/l/linuxmint-keyring/linuxmint-keyring_2022.06.21_all.deb" \
+            --output "$keydir/linuxmint-keyring.deb"
+          dpkg-deb --extract "$keydir/linuxmint-keyring.deb" "$keydir/unpacked"
+          gpg --batch --homedir "$keydir" --no-default-keyring --keyring "$keydir/import.gpg" \
+            --import "$keydir/unpacked/etc/apt/trusted.gpg.d/linuxmint-keyring.gpg"
+          gpg --batch --homedir "$keydir" --no-default-keyring --keyring "$keydir/import.gpg" \
+            --export 302F0738F465C1535761F965A6616109451BBBF2 > "$keydir/zena.gpg"
+          test -s "$keydir/zena.gpg"
+          sudo install -m 644 "$keydir/zena.gpg" /usr/share/keyrings/nemo-zena.gpg
+          echo "deb [signed-by=/usr/share/keyrings/nemo-zena.gpg] $mint zena main upstream import backport" \
+            | sudo tee /etc/apt/sources.list.d/nemo-zena.list >/dev/null
+          sudo apt-get update -o APT::Update::Error-Mode=any
+          sudo apt-get install -y build-essential fakeroot gvfs libgl1-mesa-dri
+          sudo apt-get build-dep -y .
+          apt-cache policy libcinnamon-desktop-dev libxapp-dev cinnamon-l10n ffmpeg
+
+      - name: Build packages and run the complete release gate
+        env:
+          DEB_BUILD_OPTIONS: parallel=3
+        run: |
+          df -T "$PWD" /dev/shm
+          dpkg-buildpackage -b -us -uc -j3
+
+      - name: Collect candidate packages
+        run: |
+          mkdir zena-debs
+          cp ../*.deb zena-debs/
+          cd zena-debs
+          sha256sum ./*.deb > SHA256SUMS
+
+      - name: Store package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemo-smpl-zena-amd64
+          path: zena-debs/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Store regression logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemo-smpl-zena-regressions
+          path: obj-x86_64-linux-gnu/meson-logs/release-safety-*
+          if-no-files-found: ignore
+          retention-days: 14

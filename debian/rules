@@ -26,7 +26,7 @@ override_dh_auto_configure:
 
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
-	python3 test/run-release-regressions.py obj-$(DEB_HOST_GNU_TYPE)
+	python3 test/run-release-regressions.py --all obj-$(DEB_HOST_GNU_TYPE)
 else
 	@echo "Skipping safety regressions: explicit DEB_BUILD_OPTIONS=nocheck"
 endif

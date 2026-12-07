@@ -43,13 +43,11 @@ sudo apt-get build-dep .
 dpkg-buildpackage -b -uc -us -j3
 ```
 
-The build runs the release gate and writes the DEBs to the parent directory.
-To run the entire registered Meson suite on amd64, provide the same secondary
-filesystem used by the gate:
+The build runs the entire registered Meson suite through the release gate and
+writes the DEBs to the parent directory. To rerun the gate separately on amd64:
 
 ```sh
-NEMO_TEST_CROSS_FS_ROOT=/dev/shm NEMO_TEST_REQUIRE_RAW=1 \
-  meson test -C obj-x86_64-linux-gnu --print-errorlogs
+python3 test/run-release-regressions.py --all obj-x86_64-linux-gnu
 ```
 
 The packages replace the distribution's Nemo packages. Install `nemo`,
@@ -102,13 +100,12 @@ sudo apt-get build-dep .
 dpkg-buildpackage -b -uc -us -j3
 ```
 
-La compilazione esegue i test richiesti per la release e genera i DEB nella
-directory superiore. Per eseguire tutti i test Meson registrati su amd64,
-usare lo stesso filesystem secondario:
+La compilazione esegue tutti i test Meson registrati attraverso il controllo
+di rilascio e genera i DEB nella directory superiore. Per ripetere il controllo
+separatamente su amd64:
 
 ```sh
-NEMO_TEST_CROSS_FS_ROOT=/dev/shm NEMO_TEST_REQUIRE_RAW=1 \
-  meson test -C obj-x86_64-linux-gnu --print-errorlogs
+python3 test/run-release-regressions.py --all obj-x86_64-linux-gnu
 ```
 
 I pacchetti sostituiscono Nemo della distribuzione. Installare `nemo`,

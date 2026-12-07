@@ -37,12 +37,11 @@ eel = declare_dependency(
 )
 
 
-test('Eel test',
-  executable('check-program',
-    'check-program.c',
-    dependencies: eel,
-    include_directories: [ rootInclude, ],
-    install: false
-  ),
-  args: ['--g-fatal-warnings', '--sm-disable']
+eel_check = executable('check-program', 'check-program.c',
+  dependencies: eel,
+  include_directories: rootInclude,
+  install: false,
+)
+test('Eel test', hardening_python,
+  args: hardening_runner + [eel_check, '--g-fatal-warnings', '--sm-disable'],
 )

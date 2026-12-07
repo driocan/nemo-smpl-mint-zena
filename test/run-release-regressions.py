@@ -74,13 +74,13 @@ class GateError(Exception):
     pass
 
 
-def select_tests(tests, required_tests):
+def select_tests(tests, required_tests, all_tests=False):
     selected = []
     found_suites = set()
     for test in tests:
         suites = {suite.rsplit(":", 1)[-1] for suite in test["suite"]} & SUITES
         found_suites.update(suites)
-        if suites or test["name"] in required_tests:
+        if all_tests or suites or test["name"] in required_tests:
             selected.append(test)
     names = [test["name"] for test in selected]
     missing_suites = REQUIRED_SUITES - found_suites
@@ -116,7 +116,7 @@ def check_results(log_path, expected):
             raise GateError(f"{name}: skipped, TODO, or empty TAP subtests are not release coverage")
 
 
-def run(build_dir):
+def run(build_dir, all_tests=False):
     missing = [tool for tool in TOOLS if shutil.which(tool) is None]
     if missing:
         raise GateError(f"Missing release safety test dependencies: {', '.join(missing)}")
@@ -142,7 +142,7 @@ def run(build_dir):
     if projectm_options[0].get("value") == "disabled":
         required_tests.remove("test-nemo-visual-flight")
 
-    selected = select_tests(json.loads(metadata.stdout), required_tests)
+    selected = select_tests(json.loads(metadata.stdout), required_tests, all_tests)
     names = [test["name"] for test in selected]
     crossfs = next(test for test in selected if test["name"] == CROSSFS_TEST)
     fixture_dir = Path(crossfs["workdir"] or build_dir)
@@ -189,9 +189,10 @@ def run(build_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_dir", type=Path, help="Configured Meson build directory")
+    parser.add_argument("--all", action="store_true", help="Run all registered Meson tests")
     args = parser.parse_args()
     try:
-        run(args.build_dir.resolve())
+        run(args.build_dir.resolve(), args.all)
     except (GateError, OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         print(f"Release safety gate FAILED: {error}", file=sys.stderr)
         return 1

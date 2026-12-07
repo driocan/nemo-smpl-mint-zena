@@ -1,6 +1,15 @@
+copy_integrity_schemas = custom_target('copy-integrity-schemas',
+  input: '../libnemo-private/org.nemo.gschema.xml',
+  output: 'gschemas.compiled',
+  command: [
+    find_program('glib-compile-schemas'),
+    '--strict',
+    '--targetdir', '@OUTDIR@',
+    meson.project_source_root() / 'libnemo-private',
+  ],
+)
+
 if smpl_features_enabled
-  hardening_python = find_program('python3')
-  hardening_runner = files('run-isolated-regression.py')
   smpl_theme_test = executable('test-nemo-smpl-theme',
     'test-nemo-smpl-theme.c',
     dependencies: gtk,
@@ -21,16 +30,6 @@ if smpl_features_enabled
     archive_source_test_sources = ['../src/nemo-archive-source.c']
     loudness_test_sources = ['../src/nemo-media-loudness.c']
   endif
-  copy_integrity_schemas = custom_target('copy-integrity-schemas',
-    input: '../libnemo-private/org.nemo.gschema.xml',
-    output: 'gschemas.compiled',
-    command: [
-      find_program('glib-compile-schemas'),
-      '--strict',
-      '--targetdir', '@OUTDIR@',
-      meson.project_source_root() / 'libnemo-private',
-    ],
-  )
   archive_browsing_test = executable('test-archive-browsing',
     'test-archive-browsing.c',
     objects: [copy_selection_objects, nemo.extract_objects('nemo-view.c')],
@@ -477,32 +476,39 @@ if smpl_features_enabled
 endif
 
 
-test('Search Engine test',
-  executable('test-nemo-search-engine',
-    [ 'test-nemo-search-engine.c' ],
-    include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
-  ),
-  args: []
+legacy_test_env = {'GSETTINGS_SCHEMA_DIR': meson.current_build_dir()}
+search_engine_check = executable('test-nemo-search-engine',
+  'test-nemo-search-engine.c',
+  include_directories: rootInclude,
+  dependencies: [gtk, nemo_private],
+)
+test('Search Engine test', hardening_python,
+  args: hardening_runner + [search_engine_check],
+  env: legacy_test_env,
+  depends: copy_integrity_schemas,
 )
 
-test('Directory Async test',
-  executable('test-nemo-directory-async',
-    [ 'test-nemo-directory-async.c' ],
-    include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
-  ),
-  args: []
+directory_async_check = executable('test-nemo-directory-async',
+  'test-nemo-directory-async.c',
+  include_directories: rootInclude,
+  dependencies: [gtk, nemo_private],
+)
+test('Directory Async test', hardening_python,
+  args: hardening_runner + [directory_async_check],
+  env: legacy_test_env,
+  depends: copy_integrity_schemas,
 )
 
-test('Copy test',
-  executable('test-nemo-copy',
-    [ 'test-copy.c', 'test.c' ],
-    include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
-    c_args: nemo_definitions,
-  ),
-  args: []
+copy_check = executable('test-nemo-copy',
+  ['test-copy.c', 'test.c'],
+  include_directories: rootInclude,
+  dependencies: [gtk, nemo_private],
+  c_args: nemo_definitions,
+)
+test('Copy test', hardening_python,
+  args: hardening_runner + [copy_check, '--regression'],
+  env: legacy_test_env,
+  depends: copy_integrity_schemas,
 )
 
 if smpl_features_enabled
