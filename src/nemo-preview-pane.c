@@ -35,6 +35,8 @@
 #include <string.h>
 #include <glib/gi18n.h>
 #include <gio/gio.h>
+#include <glib/gstdio.h>
+#include <signal.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-global-preferences.h>
@@ -72,6 +74,8 @@ struct _NemoPreviewPane
 	guint		 seek_update_id;
 #ifdef NEMO_SMPL
 	NemoPreviewMediaFrames *video_frames;
+	GdkPixbuf *video_poster;
+	gboolean video_poster_enabled;
 	gboolean	 video_playing;
 	gboolean	 video_ready;
 	gboolean	 media_is_audio;
@@ -128,6 +132,7 @@ typedef struct {
 	GWeakRef pane;
 	guint64 generation;
 	GFile *location;
+	GFile *poster_cache;
 } PaneLoadData;
 
 static PaneLoadData *
@@ -145,6 +150,7 @@ static void
 pane_load_data_free (PaneLoadData *data)
 {
 	g_weak_ref_clear (&data->pane);
+	g_clear_object (&data->poster_cache);
 	g_object_unref (data->location);
 	g_free (data);
 }
@@ -319,7 +325,7 @@ thumbnail_ready_cb (GObject *source, GAsyncResult *result, gpointer user_data)
 
 	if (self != NULL) {
 		if (pixbuf != NULL)
-			gtk_image_set_from_pixbuf (GTK_IMAGE (self->info_icon), pixbuf);
+			gtk_image_set_from_pixbuf (GTK_IMAGE (user_data != NULL ? self->audio_icon : self->info_icon), pixbuf);
 		else if (error != NULL &&
 			 !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
 			g_debug ("Preview pane: thumbnail unavailable: %s", error->message);
@@ -407,6 +413,139 @@ show_info_preview (NemoPreviewPane *self, NemoFile *file)
 
 #ifdef HAVE_GSTREAMER
 
+#ifdef NEMO_SMPL
+
+static void
+clear_video_poster (NemoPreviewPane *self)
+{
+    self->video_poster_enabled = FALSE;
+    g_clear_object (&self->video_poster);
+}
+
+static void
+video_poster_worker (GTask *task,
+                     gpointer source_object,
+                     gpointer task_data,
+                     GCancellable *cancellable)
+{
+    PaneLoadData *data = task_data;
+    GdkPixbuf *pixbuf = NULL;
+
+    if (g_task_return_error_if_cancelled (task))
+        return;
+
+    /* Reuse the existing thumbnail whenever possible. */
+    if (data->poster_cache != NULL)
+        pixbuf = load_scaled_pixbuf (
+            data->poster_cache, 512, cancellable, NULL);
+
+    if (pixbuf == NULL &&
+        !g_cancellable_is_cancelled (cancellable)) {
+        g_autofree char *path = g_file_get_path (data->location);
+
+        if (path != NULL) {
+            g_autofree char *dir = g_dir_make_tmp (
+                "nemo-video-poster-XXXXXX", NULL);
+
+            if (dir != NULL) {
+                g_autofree char *output = g_build_filename (
+                    dir, "poster.png", NULL);
+
+                g_autoptr (GSubprocess) process =
+                    g_subprocess_new (
+                        G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
+                        G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+                        NULL,
+                        "/usr/bin/timeout",
+                        "-k", "2s", "8s",
+                        "/usr/bin/ffmpegthumbnailer",
+                        "-i", path,
+                        "-o", output,
+                        "-s", "512",
+                        "-t", "40%",
+                        "-c", "png",
+                        NULL);
+
+                if (process != NULL) {
+                    if (g_subprocess_wait_check (
+                            process, cancellable, NULL)) {
+                        g_autoptr (GFile) image =
+                            g_file_new_for_path (output);
+
+                        pixbuf = load_scaled_pixbuf (
+                            image, 512, cancellable, NULL);
+                    } else if (g_cancellable_is_cancelled (
+                                   cancellable)) {
+                        g_subprocess_send_signal (
+                            process, SIGTERM);
+                        g_subprocess_wait (
+                            process, NULL, NULL);
+                    }
+                }
+
+                g_remove (output);
+                g_rmdir (dir);
+            }
+        }
+    }
+
+    if (pixbuf != NULL)
+        g_task_return_pointer (task, pixbuf, g_object_unref);
+    else
+        g_task_return_pointer (task, NULL, NULL);
+}
+
+static void
+video_poster_ready_cb (GObject *source,
+                       GAsyncResult *result,
+                       gpointer user_data)
+{
+    GTask *task = G_TASK (result);
+    GdkPixbuf *pixbuf = g_task_propagate_pointer (task, NULL);
+    NemoPreviewPane *self = pane_load_get_current (task);
+
+    if (self != NULL) {
+        if (pixbuf != NULL &&
+            self->video_poster_enabled &&
+            self->pipeline != NULL &&
+            !self->media_is_audio) {
+            g_set_object (&self->video_poster, pixbuf);
+            gtk_widget_queue_draw (self->video_area);
+        }
+
+        g_object_unref (self);
+    }
+
+    g_clear_object (&pixbuf);
+}
+
+static void
+load_video_poster (NemoPreviewPane *self, NemoFile *file)
+{
+    g_autoptr (GFile) location = nemo_file_get_location (file);
+    g_autofree char *thumb_path =
+        nemo_file_get_thumbnail_path (file);
+
+    PaneLoadData *data = pane_load_data_new (self, location);
+
+    if (thumb_path != NULL)
+        data->poster_cache = g_file_new_for_path (thumb_path);
+
+    self->video_poster_enabled = TRUE;
+
+    GTask *task = g_task_new (
+        NULL, self->cancellable, video_poster_ready_cb, NULL);
+
+    g_task_set_priority (task, G_PRIORITY_LOW);
+    g_task_set_task_data (
+        task, data, (GDestroyNotify) pane_load_data_free);
+
+    nemo_preview_run_task (task, video_poster_worker);
+    g_object_unref (task);
+}
+
+#endif /* NEMO_SMPL */
+
 static void
 stop_video (NemoPreviewPane *self)
 {
@@ -425,6 +564,7 @@ stop_video (NemoPreviewPane *self)
 		g_source_remove (self->media_load_timeout_id);
 		self->media_load_timeout_id = 0;
 	}
+	clear_video_poster (self);
 	nemo_preview_media_frames_stop (g_steal_pointer (&self->video_frames));
 	self->video_playing = FALSE;
 	self->video_ready = FALSE;
@@ -724,6 +864,31 @@ video_area_draw_cb (GtkWidget *widget,
 	cairo_set_source_rgb (cr, 0.0, 0.0, 0.0);
 	cairo_paint (cr);
 
+#ifdef NEMO_SMPL
+    /* Display a static poster until playback or seeking starts. */
+    if (self->video_poster_enabled &&
+        self->video_poster != NULL) {
+        int w = gdk_pixbuf_get_width (self->video_poster);
+        int h = gdk_pixbuf_get_height (self->video_poster);
+        double scale = MIN ((double) alloc.width / w,
+                            (double) alloc.height / h);
+
+        cairo_save (cr);
+        cairo_translate (cr,
+            (alloc.width - w * scale) / 2.0,
+            (alloc.height - h * scale) / 2.0);
+        cairo_scale (cr, scale, scale);
+        gdk_cairo_set_source_pixbuf (
+            cr, self->video_poster, 0, 0);
+        cairo_pattern_set_filter (
+            cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
+        cairo_paint (cr);
+        cairo_restore (cr);
+
+        return TRUE;
+    }
+#endif
+
 	g_mutex_lock (&self->frame_mutex);
 	if (self->frame_surface != NULL && self->video_width > 0 && self->video_height > 0) {
 		double sx = (double) alloc.width  / (double) self->video_width;
@@ -762,6 +927,8 @@ play_pause_clicked_cb (GtkButton *btn, gpointer user_data)
 	if (!request_video_state (self, self->video_playing ?
 				 GST_STATE_PAUSED : GST_STATE_PLAYING))
 		return;
+	clear_video_poster (self);
+	gtk_widget_queue_draw (self->video_area);
 	img = gtk_image_new_from_icon_name (
 		self->video_playing ? "media-playback-pause-symbolic" :
 				      "media-playback-start-symbolic",
@@ -895,6 +1062,11 @@ seek_release_cb (GtkWidget *widget, GdkEventButton *event, gpointer user_data)
 		return FALSE;
 #endif
 
+#ifdef NEMO_SMPL
+    clear_video_poster (self);
+    gtk_widget_queue_draw (self->video_area);
+#endif
+
 	target = (gint64) gtk_range_get_value (GTK_RANGE (widget));
 	gst_element_seek_simple (self->pipeline,
 				 GST_FORMAT_TIME,
@@ -968,6 +1140,31 @@ load_media_preview (NemoPreviewPane *self,
 				"audio-x-generic-symbolic",
 				GTK_ICON_SIZE_DIALOG);
 		}
+
+#ifdef NEMO_SMPL
+        /* Display the cached album cover in the audio preview. */
+        char *thumb_path = nemo_file_get_thumbnail_path (file);
+
+        if (thumb_path != NULL) {
+            GFile *thumb_file = g_file_new_for_path (thumb_path);
+            GTask *task = g_task_new (NULL, self->cancellable,
+                                     thumbnail_ready_cb,
+                                     GINT_TO_POINTER (1));
+
+            g_task_set_priority (task, G_PRIORITY_LOW);
+            g_task_set_task_data (
+                task,
+                pane_load_data_new (self, thumb_file),
+                (GDestroyNotify) pane_load_data_free);
+
+            nemo_preview_run_task (task, thumbnail_worker);
+
+            g_object_unref (task);
+            g_object_unref (thumb_file);
+            g_free (thumb_path);
+        }
+#endif
+
 	} else {
 		GstElement *appsink;
 #ifndef NEMO_SMPL
@@ -1050,9 +1247,79 @@ load_media_preview (NemoPreviewPane *self,
 
 	nemo_image_viewer_set_show_controls (self->image_viewer, FALSE);
 	gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "video");
+
+#ifdef NEMO_SMPL
+    if (!is_audio)
+        load_video_poster (self, file);
+#endif
 }
 
 #endif /* HAVE_GSTREAMER */
+
+
+/* Archives use their file-type icon, never a hexadecimal preview. */
+static gboolean
+preview_mime_is_archive_icon_only (const char *mime)
+{
+    static const char * const types[] = {
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/x-7z-compressed",
+        "application/vnd.rar",
+        "application/x-rar",
+        "application/x-rar-compressed",
+        "application/x-tar",
+        "application/x-compressed-tar",
+        "application/x-bzip-compressed-tar",
+        "application/x-xz-compressed-tar",
+        "application/x-zstd-compressed-tar",
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-bzip2",
+        "application/x-xz",
+        "application/zstd",
+        "application/x-zstd",
+        "application/x-lzip",
+        "application/x-cpio",
+        "application/x-ar",
+        "application/vnd.debian.binary-package",
+        "application/x-rpm",
+        "application/vnd.ms-cab-compressed",
+        "application/java-archive",
+        NULL
+    };
+
+    if (mime == NULL)
+        return FALSE;
+
+    for (guint i = 0; types[i] != NULL; i++) {
+        if (g_content_type_is_a (mime, types[i]))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static void
+show_archive_icon_preview (NemoPreviewPane *self, NemoFile *file)
+{
+    GIcon *icon;
+
+    gtk_widget_hide (self->info_error_label);
+    icon = nemo_file_get_gicon (file, NEMO_FILE_ICON_FLAGS_NONE);
+
+    if (icon != NULL) {
+        gtk_image_set_from_gicon (GTK_IMAGE (self->info_icon),
+                                 icon, GTK_ICON_SIZE_DIALOG);
+        g_object_unref (icon);
+    } else {
+        gtk_image_set_from_icon_name (GTK_IMAGE (self->info_icon),
+                                      "package-x-generic",
+                                      GTK_ICON_SIZE_DIALOG);
+    }
+
+    gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "info");
+}
 
 static void
 refresh_file_preview (NemoPreviewPane *self, NemoFile *file)
@@ -1071,6 +1338,8 @@ refresh_file_preview (NemoPreviewPane *self, NemoFile *file)
 
 	GFile *location = nemo_file_get_location (file);
 	g_autofree char *basename = g_file_get_basename (location);
+	g_autofree char *basename_lower =
+		basename != NULL ? g_ascii_strdown (basename, -1) : NULL;
 
 	gboolean is_script_or_launcher = basename != NULL &&
 	    (g_str_has_suffix (basename, ".sh") ||
@@ -1094,11 +1363,18 @@ refresh_file_preview (NemoPreviewPane *self, NemoFile *file)
 	} else if (nemo_preview_mime_is_image (mime)) {
 		load_image_preview (self, file);
 	} else if (nemo_file_get_file_type (file) == G_FILE_TYPE_REGULAR &&
+	           basename_lower != NULL &&
+	           g_str_has_suffix (basename_lower, ".txt") &&
+	           nemo_preview_mime_is_text (mime)) {
+		load_paged_preview (self, file, NEMO_VIEWER_MODE_TEXT);
+	} else if (nemo_file_get_file_type (file) == G_FILE_TYPE_REGULAR &&
 	           (nemo_file_is_executable (file) ||
 	            is_script_or_launcher)) {
 		show_executable_icon_preview (self, file);
 	} else if (nemo_preview_mime_is_text (mime)) {
 		load_paged_preview (self, file, NEMO_VIEWER_MODE_TEXT);
+	} else if (preview_mime_is_archive_icon_only (mime)) {
+		show_archive_icon_preview (self, file);
 	} else if (nemo_file_get_file_type (file) == G_FILE_TYPE_REGULAR) {
 		load_paged_preview (self, file, NEMO_VIEWER_MODE_HEX);
 	} else {
@@ -1130,7 +1406,12 @@ file_changed_cb (NemoFile *file, gpointer user_data)
 	if (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (self->stack)),
 		       "info") == 0) {
 		gboolean had_error = gtk_widget_get_visible (self->info_error_label);
-		show_info_preview (self, file);
+		char *type = nemo_file_get_mime_type (file);
+		if (preview_mime_is_archive_icon_only (type))
+			show_archive_icon_preview (self, file);
+		else
+			show_info_preview (self, file);
+		g_free (type);
 		if (had_error)
 			gtk_widget_show (self->info_error_label);
 	}

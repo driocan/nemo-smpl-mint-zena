@@ -22,7 +22,7 @@ document_sandbox_available (void)
 {
 	char *argv[] = { "bwrap", "--unshare-all", "--die-with-parent",
 		"--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
-		"--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
+		"--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev",
 		"--chdir", "/", "/usr/bin/true", NULL };
 	GError *error = NULL;
 	gint status;

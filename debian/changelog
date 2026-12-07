@@ -1,3 +1,23 @@
+nemo (6.6.3+zena.smpl1.4.105+driocan3) zena; urgency=medium
+
+  * Add asynchronous video poster preview at 40 percent.
+
+ -- lucifero <183621377+driocan@users.noreply.github.com>  Mon, 30 Nov 2026 20:08:48 +0100
+
+nemo (6.6.3+zena.smpl1.4.105+driocan2) zena; urgency=medium
+
+  * Corretto il salvataggio automatico della larghezza del pannello Anteprima.
+
+ -- lucifero <183621377+driocan@users.noreply.github.com>  Mon, 23 Nov 2026 13:36:21 +0100
+
+nemo (6.6.3+zena.smpl1.4.105+driocan1) zena; urgency=medium
+
+  * Show TXT previews even when files have executable permissions.
+  * Display cached MP3 album artwork in the preview pane.
+  * Preserve icon-only previews for scripts and archives.
+
+ -- lucifero <183621377+driocan@users.noreply.github.com>  Sat, 21 Nov 2026 23:19:38 +0100
+
 nemo (6.6.3+zena.smpl1.4.104+driocan1) zena; urgency=medium
 
   * Unofficial Nemo SMPL edition for Linux Mint Zena.

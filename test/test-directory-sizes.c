@@ -396,7 +396,19 @@ test_enumeration_failure_and_retry (void)
     g_assert_true (g_application_register (G_APPLICATION (application), NULL, NULL));
     g_settings_set_string (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER, "list-view");
     g_settings_set_boolean (nemo_preferences, NEMO_PREFERENCES_IGNORE_VIEW_METADATA, TRUE);
+    /* Inject the pool failure before automatic directory counting starts. */
+    g_atomic_int_set (&fail_pool_creation, 1);
     Fixture fixture = fixture_new ();
+    WAIT_FOR (g_atomic_int_get (&fail_pool_creation) == 0);
+
+    NemoFile *startup_folder = nemo_file_get (fixture.containing);
+    WAIT_FOR (startup_folder->details->deep_counts_status == NEMO_REQUEST_DONE);
+    g_assert_cmpuint (startup_folder->details->deep_unreadable_count, ==, 1);
+    g_assert_nonnull (startup_folder->details->deep_count_error);
+    g_assert_nonnull (strstr (startup_folder->details->deep_count_error,
+                              "Injected directory count pool failure"));
+    nemo_file_unref (startup_folder);
+
     g_autoptr (GFile) location = g_file_get_child (fixture.origin, "faulty");
     g_autofree char *path = g_file_get_path (location);
     g_autofree char *first = g_build_filename (path, "first", NULL);
@@ -411,13 +423,14 @@ test_enumeration_failure_and_retry (void)
     WAIT_FOR ((nemo_view_set_selection (view, &selection),
                nemo_view_get_selection_count (view) == 1));
     nemo_view_grab_focus (view);
-    g_atomic_int_set (&fail_pool_creation, 1);
     send_key (fixture.window, GDK_KEY_space, 0);
-    WAIT_FOR (!folder->details->calculated_size_pending);
-    g_assert_cmpint (g_atomic_int_get (&fail_pool_creation), ==, 0);
-    g_assert_cmpuint (folder->details->deep_unreadable_count, ==, 1);
-    g_assert_nonnull (strstr (folder->details->deep_count_error,
-                              "Injected directory count pool failure"));
+    WAIT_FOR (!folder->details->calculated_size_pending &&
+              folder->details->deep_counts_status == NEMO_REQUEST_DONE);
+    goffset initial_size = 0;
+    g_assert_cmpint (nemo_file_get_deep_counts (
+        folder, NULL, NULL, NULL, NULL, &initial_size, TRUE),
+        ==, NEMO_REQUEST_DONE);
+    g_assert_cmpint (initial_size, ==, 20);
     g_atomic_int_set (&inject_enumeration_timeout, TRUE);
     send_key (fixture.window, GDK_KEY_space, 0);
     WAIT_FOR (!folder->details->calculated_size_pending);

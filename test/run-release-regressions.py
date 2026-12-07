@@ -74,17 +74,17 @@ class GateError(Exception):
     pass
 
 
-def select_tests(tests):
+def select_tests(tests, required_tests):
     selected = []
     found_suites = set()
     for test in tests:
         suites = {suite.rsplit(":", 1)[-1] for suite in test["suite"]} & SUITES
         found_suites.update(suites)
-        if suites or test["name"] in REQUIRED_TESTS:
+        if suites or test["name"] in required_tests:
             selected.append(test)
     names = [test["name"] for test in selected]
     missing_suites = REQUIRED_SUITES - found_suites
-    missing_tests = REQUIRED_TESTS - set(names)
+    missing_tests = required_tests - set(names)
     if missing_suites or missing_tests:
         raise GateError(
             f"Required safety coverage is absent: suites={sorted(missing_suites)}, "
@@ -127,7 +127,22 @@ def run(build_dir):
         ["meson", "introspect", "--tests", str(build_dir)],
         check=True, stdout=subprocess.PIPE, text=True,
     )
-    selected = select_tests(json.loads(metadata.stdout))
+    options_metadata = subprocess.run(
+        ["meson", "introspect", "--buildoptions", str(build_dir)],
+        check=True, stdout=subprocess.PIPE, text=True,
+    )
+    projectm_options = [
+        option for option in json.loads(options_metadata.stdout)
+        if option.get("name") == "projectm"
+    ]
+    if len(projectm_options) != 1:
+        raise GateError("Cannot determine ProjectM build configuration")
+
+    required_tests = set(REQUIRED_TESTS)
+    if projectm_options[0].get("value") == "disabled":
+        required_tests.remove("test-nemo-visual-flight")
+
+    selected = select_tests(json.loads(metadata.stdout), required_tests)
     names = [test["name"] for test in selected]
     crossfs = next(test for test in selected if test["name"] == CROSSFS_TEST)
     fixture_dir = Path(crossfs["workdir"] or build_dir)

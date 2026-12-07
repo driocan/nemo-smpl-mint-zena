@@ -1992,6 +1992,13 @@ nemo_window_show (GtkWidget *widget)
 
 	GTK_WIDGET_CLASS (nemo_window_parent_class)->show (widget);
 
+#ifdef NEMO_SMPL
+	if (g_settings_get_boolean (nemo_preferences,
+	                            NEMO_PREFERENCES_SHOW_PREVIEW_PANE)) {
+		nemo_window_preview_pane_on (window);
+	}
+#endif
+
 	gtk_ui_manager_ensure_update (window->details->ui_manager);
 }
 
@@ -3041,12 +3048,72 @@ preview_disconnect_view (NemoWindow *window)
 	window->details->preview_selection_handler_id = 0;
 }
 
+/* Save the preview width when the divider position changes. */
+static void
+remember_preview_width_cb (GObject *object,
+                           GParamSpec *pspec,
+                           gpointer user_data)
+{
+    NemoWindow *window = NEMO_WINDOW (user_data);
+    GtkWidget *widget = GTK_WIDGET (object);
+    gint total, width;
+
+    if (!window->details->preview_pane_visible)
+        return;
+
+    total = gtk_widget_get_allocated_width (widget);
+    width = total - gtk_paned_get_position (GTK_PANED (widget));
+
+    if (total > 400 && width > 100 && width < total - 150 &&
+        g_settings_get_int (nemo_preview_pane_preferences,
+                            "pane-width") != width)
+        g_settings_set_int (nemo_preview_pane_preferences,
+                            "pane-width", width);
+}
+
+/* Restore the width after GTK has allocated the inner pane. */
+static void
+restore_preview_width_cb (GtkWidget *widget,
+                          GtkAllocation *allocation,
+                          gpointer user_data)
+{
+    NemoWindow *window = NEMO_WINDOW (user_data);
+    gint saved, width;
+
+    if (!window->details->preview_pane_visible ||
+        allocation->width <= 350)
+        return;
+
+    saved = g_settings_get_int (nemo_preview_pane_preferences,
+                                "pane-width");
+
+    width = CLAMP (saved, 150, allocation->width - 200);
+
+    g_signal_handlers_disconnect_by_func (
+        widget, restore_preview_width_cb, window);
+
+    gtk_paned_set_position (GTK_PANED (widget),
+                            allocation->width - width);
+
+    g_signal_handlers_disconnect_by_func (
+        widget, remember_preview_width_cb, window);
+
+    g_signal_connect_object (
+        widget, "notify::position",
+        G_CALLBACK (remember_preview_width_cb),
+        window, 0);
+}
+
 void
 nemo_window_preview_pane_on (NemoWindow *window)
 {
-	gint saved_width, win_width;
+
 
 	g_return_if_fail (NEMO_IS_WINDOW (window));
+
+	/* Never display the preview pane on the desktop. */
+	if (NEMO_IS_DESKTOP_WINDOW (window))
+		return;
 
 	if (window->details->preview_pane_visible) {
 		return;
@@ -3057,19 +3124,27 @@ nemo_window_preview_pane_on (NemoWindow *window)
 	gtk_widget_show (window->details->preview_pane);
 	window->details->preview_pane_visible = TRUE;
 
-	/* Restore pane width from settings */
-	saved_width = g_settings_get_int (nemo_preview_pane_preferences,
-					  "pane-width");
-	win_width = gtk_widget_get_allocated_width (GTK_WIDGET (window));
-	if (saved_width > 50 && win_width > saved_width + 200) {
-		gtk_paned_set_position (
-			GTK_PANED (window->details->preview_hpane),
-			win_width - saved_width);
-	} else if (win_width > 400) {
-		gtk_paned_set_position (
-			GTK_PANED (window->details->preview_hpane),
-			(int) (win_width * 0.6));
-	}
+#ifdef NEMO_SMPL
+	g_settings_set_boolean (nemo_preferences,
+	                        NEMO_PREFERENCES_SHOW_PREVIEW_PANE, TRUE);
+#endif
+
+    /* Restore the saved width when the inner pane is ready. */
+    g_signal_handlers_disconnect_by_func (
+        window->details->preview_hpane,
+        remember_preview_width_cb, window);
+
+    g_signal_handlers_disconnect_by_func (
+        window->details->preview_hpane,
+        restore_preview_width_cb, window);
+
+    g_signal_connect_object (
+        window->details->preview_hpane,
+        "size-allocate",
+        G_CALLBACK (restore_preview_width_cb),
+        window, 0);
+
+    gtk_widget_queue_resize (window->details->preview_hpane);
 
 	preview_connect_view (window);
 	nemo_window_update_show_hide_ui_elements (window);
@@ -3104,6 +3179,11 @@ nemo_window_preview_pane_off (NemoWindow *window)
 	gtk_container_remove (GTK_CONTAINER (window->details->preview_hpane),
 			      window->details->preview_pane);
 	window->details->preview_pane_visible = FALSE;
+
+#ifdef NEMO_SMPL
+	g_settings_set_boolean (nemo_preferences,
+	                        NEMO_PREFERENCES_SHOW_PREVIEW_PANE, FALSE);
+#endif
 
 	g_object_set (G_OBJECT (window->details->preview_hpane),
 		      "position", 0,

@@ -4240,6 +4240,29 @@ process_old_files (NemoView *view)
 
 		g_signal_emit (view, signals[END_FILE_CHANGES], 0);
 
+        /* Automatically count directories added after initial loading. */
+        if (files_added != NULL && !view->details->loading)
+            nemo_view_auto_calculate_sizes (view);
+
+        /* Restart only counts explicitly invalidated by Nemo.
+         * Completion notifications must not trigger another scan. */
+        if (!view->details->loading) {
+            for (GList *changed = files_changed;
+                 changed != NULL; changed = changed->next) {
+                FileAndDirectory *entry = changed->data;
+                NemoFile *file = entry->file;
+
+                if (entry->directory == view->details->model &&
+                    g_list_find (view->details->directory_size_requests,
+                                 file) != NULL &&
+                    file->details->show_calculated_size &&
+                    !file->details->calculated_size_pending &&
+                    file->details->deep_counts_status ==
+                        NEMO_REQUEST_NOT_STARTED)
+                    nemo_file_calculate_directory_size (file);
+            }
+        }
+
 		if (files_changed != NULL) {
 			selection = nemo_view_get_selection (view);
 			files = file_and_directory_list_to_files (files_changed);
