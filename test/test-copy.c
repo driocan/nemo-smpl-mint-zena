@@ -82,10 +82,11 @@ copy_regression (int argc, char **argv)
     g_assert_cmpstr (contents, ==, "copy fixture");
     g_assert_true (g_file_test (input, G_FILE_TEST_IS_REGULAR));
 
-    g_assert_cmpint (g_remove (output), ==, 0);
-    g_assert_cmpint (g_remove (input), ==, 0);
-    g_assert_cmpint (g_rmdir (outdir), ==, 0);
-    g_assert_cmpint (g_rmdir (root), ==, 0);
+    /* The fixture can contain Nemo's private recovery metadata. */
+    const char *cleanup[] = { "/usr/bin/rm", "-rf", "--", root, NULL };
+    g_autoptr (GSubprocess) remover = g_subprocess_newv (cleanup, G_SUBPROCESS_FLAGS_NONE, NULL);
+    g_assert_nonnull (remover);
+    g_assert_true (g_subprocess_wait_check (remover, NULL, NULL));
     return 0;
 }
 

@@ -30,7 +30,8 @@ and Nemo SMPL 1.4.106.
 Use Linux Mint 22.3 Zena with Cinnamon on amd64, or Ubuntu 24.04 Noble amd64
 with the matching signed Zena packages. The Debian recipe uses GStreamer and
 `ffmpeg` for multimedia and builds with optional ProjectM support
-disabled.
+disabled. The Debian build keeps optimization at `-O2` and disables link-time
+optimization so the linker can intercept calls used by the regression tests.
 
 Install the build dependencies from `debian/control`. Run the build as a
 regular user from the checkout on a supported local filesystem such as
@@ -88,7 +89,9 @@ icon placement and Preview Pane resizing in a real Cinnamon session.
 Usare Linux Mint 22.3 Zena con Cinnamon su amd64 oppure Ubuntu 24.04 Noble
 amd64 con i pacchetti Zena firmati. La configurazione Debian usa GStreamer e
 `ffmpeg` per i contenuti multimediali e compila con il supporto
-opzionale a ProjectM disabilitato.
+opzionale a ProjectM disabilitato. La build Debian mantiene l'ottimizzazione
+`-O2` e disabilita l'ottimizzazione al linking per permettere al linker di
+intercettare le chiamate usate dai test di regressione.
 
 Installare le dipendenze di compilazione da `debian/control`. Compilare
 come utente normale dalla directory del progetto su un filesystem locale

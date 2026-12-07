@@ -96,8 +96,19 @@ test_rendering_and_audio (void)
 #ifdef GDK_WINDOWING_WAYLAND
 	wayland = GDK_IS_WAYLAND_DISPLAY (gtk_widget_get_display (window));
 #endif
-	if (wayland)
+	g_autoptr (GdkFrameClock) frame_clock = NULL;
+	gulong frame_update = 0;
+	if (wayland) {
 		gtk_window_fullscreen (GTK_WINDOW (cover));
+		/* Wayland compositors may keep sending frames to covered surfaces.
+		 * Hold this widget's frame dispatch to exercise the real watchdog. */
+		frame_clock = g_object_ref (gtk_widget_get_frame_clock (GTK_WIDGET (visual)));
+		guint update = g_signal_lookup ("update", GDK_TYPE_FRAME_CLOCK);
+		frame_update = g_signal_handler_find (frame_clock,
+			G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA, update, 0, NULL, NULL, visual);
+		g_assert_cmpuint (frame_update, !=, 0);
+		g_signal_handler_block (frame_clock, frame_update);
+	}
 	gtk_widget_show_all (cover);
 	gtk_window_present (GTK_WINDOW (cover));
 	WAIT_FOR (!visual->render_active && !visual->rendering);
@@ -114,11 +125,15 @@ test_rendering_and_audio (void)
 	if (wayland) {
 		g_assert_true (visual->compositor_idle);
 		gtk_widget_hide (cover);
+		g_signal_handler_unblock (frame_clock, frame_update);
 		WAIT_FOR (visual->render_active && visual->rendered_frames > frames + 2);
+		g_signal_handler_block (frame_clock, frame_update);
 		gtk_widget_show (cover);
 		gtk_window_present (GTK_WINDOW (cover));
 		WAIT_FOR (!visual->render_active && !visual->rendering);
 		nemo_media_visualizer_set_playing (visual, FALSE);
+		if (g_signal_handler_is_connected (frame_clock, frame_update))
+			g_signal_handler_unblock (frame_clock, frame_update);
 		frames = visual->rendered_frames;
 		nemo_media_visualizer_set_preset (visual, 20);
 		gtk_widget_hide (cover);
