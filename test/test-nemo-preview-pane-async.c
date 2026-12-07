@@ -509,6 +509,28 @@ test_video_poster_at_40_percent (void)
 }
 
 static void
+test_video_poster_cache_fallback (void)
+{
+	NemoPreviewPane *pane = new_test_pane ();
+	g_autoptr (GFile) location = g_file_new_for_path ("absent-video.webm");
+	Completion completed = { video_poster_ready_cb, FALSE };
+	g_autoptr (GTask) task = new_test_task (pane, location, &completed);
+	PaneLoadData *data = g_task_get_task_data (task);
+	g_autoptr (GdkPixbuf) image = new_test_pixbuf ();
+
+	g_assert_true (gdk_pixbuf_save (image, "fallback-poster.png", "png", NULL, NULL));
+	data->poster_fallback = g_file_new_for_path ("fallback-poster.png");
+	nemo_preview_run_task (task, video_poster_worker);
+	wait_for_completion (&completed);
+	g_assert_nonnull (pane->video_poster);
+	g_assert_cmpuint (gdk_pixbuf_read_pixels (pane->video_poster)[0], ==, 255);
+
+	gtk_widget_destroy (GTK_WIDGET (pane));
+	g_object_unref (pane);
+	g_assert_cmpint (g_unlink ("fallback-poster.png"), ==, 0);
+}
+
+static void
 test_embedded_mp3_cover (void)
 {
 	g_autoptr (GdkPixbuf) cover = new_test_pixbuf ();
@@ -786,6 +808,7 @@ main (int argc, char **argv)
 #ifdef HAVE_GSTREAMER
 	g_test_add_func ("/preview-pane/media-frame-lifetime", test_media_frame_lifetime);
 	g_test_add_func ("/preview-pane/video-poster-at-40-percent", test_video_poster_at_40_percent);
+	g_test_add_func ("/preview-pane/video-poster-cache-fallback", test_video_poster_cache_fallback);
 	g_test_add_func ("/preview-pane/embedded-mp3-cover", test_embedded_mp3_cover);
 	g_test_add_func ("/preview-pane/media-long-4k-webm", test_long_webm);
 	g_test_add_func ("/preview-pane/media-missing-video-decoder", test_missing_video);

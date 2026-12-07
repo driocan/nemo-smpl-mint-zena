@@ -8,9 +8,9 @@ and Nemo SMPL 1.4.106.
 ### Preview and folder sizes
 
 - Open the Preview Pane with **Alt+F3**. For a seekable local video, Nemo
-  generates a poster at 40% of its duration in the background. The normal
-  GStreamer preview remains available during generation and if the poster
-  cannot be generated.
+  generates a poster at 40% of its duration in the background. If seeking
+  is unavailable, Nemo uses a cached thumbnail when present. The normal
+  GStreamer preview remains available during generation.
 - MP3 previews show embedded album art when present. Nemo can use a cached
   cover or display the audio file icon as a fallback.
 - Executable `.txt` files identified as text open in the text preview,
@@ -62,8 +62,9 @@ icon placement and Preview Pane resizing in a real Cinnamon session.
 
 - Aprire il pannello Anteprima con **Alt+F3**. Per un video locale che consente
   lo spostamento lungo la riproduzione, Nemo genera in background un
-  fotogramma al 40% della durata. L'anteprima GStreamer resta disponibile
-  durante la generazione e se il fotogramma non può essere prodotto.
+  fotogramma al 40% della durata. Se il video non consente di raggiungere
+  quel punto, Nemo usa la miniatura dalla cache quando disponibile.
+  L'anteprima GStreamer resta disponibile durante la generazione.
 - L'anteprima degli MP3 mostra la copertina incorporata, se presente. In
   alternativa Nemo può usare una copertina dalla cache o mostrare l'icona
   del file audio.

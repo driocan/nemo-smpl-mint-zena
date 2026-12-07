@@ -144,6 +144,7 @@ typedef struct {
 	guint64 generation;
 	GFile *location;
 #ifdef HAVE_GSTREAMER
+	GFile *poster_fallback;
 	GstSample *cover_sample;
 	AudioCoverRank cover_rank;
 #endif
@@ -165,6 +166,7 @@ pane_load_data_free (PaneLoadData *data)
 {
 	g_weak_ref_clear (&data->pane);
 #ifdef HAVE_GSTREAMER
+	g_clear_object (&data->poster_fallback);
 	g_clear_pointer (&data->cover_sample, gst_sample_unref);
 #endif
 	g_clear_object (&data->location);
@@ -492,12 +494,16 @@ video_poster_worker (GTask *task,
                      GCancellable *cancellable)
 {
 	PaneLoadData *data = task_data;
-	g_autofree char *path = g_file_get_path (data->location);
+	g_autofree char *path = g_file_is_native (data->location) ?
+	                       g_file_get_path (data->location) : NULL;
 
 	if (g_task_return_error_if_cancelled (task))
 		return;
 
 	GdkPixbuf *pixbuf = path != NULL ? decode_video_poster (path, cancellable) : NULL;
+	if (pixbuf == NULL && data->poster_fallback != NULL &&
+	    !g_cancellable_is_cancelled (cancellable))
+		pixbuf = load_scaled_pixbuf (data->poster_fallback, 512, cancellable, NULL);
 	g_task_return_pointer (task, pixbuf, g_object_unref);
 }
 
@@ -521,14 +527,17 @@ static void
 load_video_poster (NemoPreviewPane *self, NemoFile *file)
 {
 	g_autoptr (GFile) location = nemo_file_get_location (file);
-	if (!g_file_is_native (location))
+	g_autofree char *thumb_path = nemo_file_get_thumbnail_path (file);
+	if (!g_file_is_native (location) && thumb_path == NULL)
 		return;
 
+	PaneLoadData *data = pane_load_data_new (self, location);
+	if (thumb_path != NULL)
+		data->poster_fallback = g_file_new_for_path (thumb_path);
 	g_autoptr (GTask) task = g_task_new (NULL, self->media_artwork_cancel,
 	                                   video_poster_ready_cb, NULL);
 	g_task_set_priority (task, G_PRIORITY_LOW);
-	g_task_set_task_data (task, pane_load_data_new (self, location),
-	                      (GDestroyNotify) pane_load_data_free);
+	g_task_set_task_data (task, data, (GDestroyNotify) pane_load_data_free);
 	nemo_preview_run_task (task, video_poster_worker);
 }
 
