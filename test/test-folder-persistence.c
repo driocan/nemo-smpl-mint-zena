@@ -84,6 +84,41 @@ assert_saved_folder (const char *key, GFile *folder)
     g_assert_cmpstr (uris[0], ==, expected);
 }
 
+static int
+current_preview_width (NemoWindow *window)
+{
+    GtkWidget *pane = window->details->preview_hpane;
+    return gtk_widget_get_allocated_width (pane) -
+           gtk_paned_get_position (GTK_PANED (pane));
+}
+
+static void
+test_preview_width_persistence (void)
+{
+    g_settings_set_int (nemo_preview_pane_preferences, "pane-width", 310);
+    g_settings_set_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_PREVIEW_PANE, TRUE);
+    Fixture fixture = fixture_new ();
+    GtkWindow *window = GTK_WINDOW (fixture.window);
+    gtk_window_resize (window, 1000, 620);
+    WAIT_FOR (gtk_widget_get_allocated_width (GTK_WIDGET (window)) >= 980);
+    WAIT_FOR (current_preview_width (fixture.window) == 310);
+
+    nemo_window_preview_pane_resize (fixture.window, 40);
+    WAIT_FOR (current_preview_width (fixture.window) == 350);
+    g_assert_cmpint (g_settings_get_int (nemo_preview_pane_preferences, "pane-width"), ==, 350);
+
+    gtk_window_resize (window, 560, 620);
+    WAIT_FOR (gtk_widget_get_allocated_width (GTK_WIDGET (window)) < 980);
+    nemo_window_preview_pane_off (fixture.window);
+    g_assert_cmpint (g_settings_get_int (nemo_preview_pane_preferences, "pane-width"), ==, 350);
+
+    gtk_window_resize (window, 1000, 620);
+    nemo_window_preview_pane_on (fixture.window);
+    WAIT_FOR (gtk_widget_get_allocated_width (GTK_WIDGET (window)) >= 980);
+    WAIT_FOR (current_preview_width (fixture.window) == 350);
+    fixture_clear (&fixture);
+}
+
 static void
 test_restore_panes_and_tabs (void)
 {
@@ -813,6 +848,7 @@ main (int argc, char **argv)
     gtk_test_init (&argc, &argv, NULL);
     static const FolderCase cases[] = {
         { "/folders/restore-panes-and-tabs", test_restore_panes_and_tabs },
+        { "/folders/preview-width-persistence", test_preview_width_persistence },
         { "/folders/restore-overview", test_restore_overview },
         { "/folders/overview-history", test_overview_history },
         { "/folders/overview-heatmap-navigation", test_overview_heatmap_navigation },

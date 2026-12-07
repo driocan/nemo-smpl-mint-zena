@@ -4,6 +4,7 @@
 #include <glib/gstdio.h>
 #include <unistd.h>
 #include <config.h>
+#include <libnemo-private/nemo-file-private.h>
 #ifdef HAVE_GSTREAMER
 #include "preview-media-fixture.h"
 #define gst_element_factory_make preview_media_factory_make
@@ -268,6 +269,59 @@ test_hex_fallback (void)
 	g_assert_cmpint (g_remove ("unknown.bin"), ==, 0);
 }
 
+static NemoFile *
+load_test_file (const char *path)
+{
+	g_autoptr (GFile) location = g_file_new_for_path (path);
+	NemoFile *file = nemo_file_get (location);
+	gboolean ready = FALSE;
+	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO, document_file_ready, &ready);
+	gint64 deadline = g_get_monotonic_time () + 5 * G_TIME_SPAN_SECOND;
+	while (!ready && g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (1000);
+	}
+	g_assert_true (ready);
+	return file;
+}
+
+static void
+test_text_and_icon_routing (void)
+{
+	const struct {
+		const char *name;
+		const char *contents;
+		gssize length;
+		guint mode;
+		const char *page;
+	} cases[] = {
+		{ "notes.TXT", "some plain text\n", -1, 0700, "text" },
+		{ "script.SH", "#!/bin/sh\necho hello\n", -1, 0600, "info" },
+		{ "empty.zip", "PK\005\006" "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 22, 0600, "info" },
+	};
+
+	NemoPreviewPane *pane = new_test_pane ();
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		g_assert_true (g_file_set_contents (cases[i].name, cases[i].contents, cases[i].length, NULL));
+		g_assert_cmpint (g_chmod (cases[i].name, cases[i].mode), ==, 0);
+		NemoFile *file = load_test_file (cases[i].name);
+		nemo_preview_pane_set_file (pane, file);
+		g_assert_cmpstr (gtk_stack_get_visible_child_name (GTK_STACK (pane->stack)), ==, cases[i].page);
+		if (g_str_equal (cases[i].page, "text"))
+			g_assert_cmpint (nemo_paged_viewer_get_mode (pane->paged_viewer), ==, NEMO_VIEWER_MODE_TEXT);
+		else {
+			file_changed_cb (file, pane);
+			g_assert_cmpstr (gtk_stack_get_visible_child_name (GTK_STACK (pane->stack)), ==, "info");
+			g_assert_cmpint (gtk_image_get_storage_type (GTK_IMAGE (pane->info_icon)), ==, GTK_IMAGE_GICON);
+		}
+		nemo_preview_pane_clear (pane);
+		nemo_file_unref (file);
+		g_assert_cmpint (g_remove (cases[i].name), ==, 0);
+	}
+	gtk_widget_destroy (GTK_WIDGET (pane));
+	g_object_unref (pane);
+}
+
 static void
 test_directory_size_settles (void)
 {
@@ -402,6 +456,97 @@ wait_for_media (NemoPreviewPane *pane)
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (1000);
 	}
+}
+
+static void
+test_video_poster_at_40_percent (void)
+{
+	g_autofree char *path = preview_media_encode_fixture (
+		"concat name=clip ! videoconvert ! vp8enc deadline=1 keyframe-max-dist=1 "
+		"! webmmux ! filesink name=output "
+		"videotestsrc num-buffers=7 pattern=red "
+		"! video/x-raw,width=96,height=64,framerate=5/1 ! clip. "
+		"videotestsrc num-buffers=4 pattern=blue "
+		"! video/x-raw,width=96,height=64,framerate=5/1 ! clip. "
+		"videotestsrc num-buffers=9 pattern=green "
+		"! video/x-raw,width=96,height=64,framerate=5/1 ! clip.", "webm");
+	NemoFile *file = load_test_file (path);
+	NemoPreviewPane *pane = new_test_pane ();
+	g_autoptr (GdkPixbuf) red = new_test_pixbuf ();
+	g_assert_true (gdk_pixbuf_save (red, "cached-poster.png", "png", NULL, NULL));
+	g_clear_pointer (&file->details->thumbnail_path, g_free);
+	file->details->thumbnail_path = g_canonicalize_filename ("cached-poster.png", NULL);
+
+	nemo_preview_pane_set_file (pane, file);
+	g_assert_nonnull (pane->pipeline);
+	g_assert_null (pane->video_poster);
+	g_autoptr (GCancellable) artwork = g_object_ref (pane->media_artwork_cancel);
+	file_changed_cb (file, pane);
+	nemo_preview_pane_set_file (pane, file);
+	g_assert_true (pane->media_artwork_cancel == artwork);
+	g_assert_false (g_cancellable_is_cancelled (artwork));
+	gint64 deadline = g_get_monotonic_time () + 12 * G_TIME_SPAN_SECOND;
+	while (pane->video_poster == NULL && g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (1000);
+	}
+	g_assert_nonnull (pane->video_poster);
+	const guchar *pixel = gdk_pixbuf_read_pixels (pane->video_poster);
+	g_assert_cmpuint (pixel[2], >, 200);
+	g_assert_cmpuint (pixel[0], <, 50);
+	g_assert_cmpuint (pixel[1], <, 50);
+
+	wait_for_media (pane);
+	g_assert_true (pane->video_ready);
+	play_pause_clicked_cb (GTK_BUTTON (pane->play_btn), pane);
+	g_assert_null (pane->video_poster);
+	g_assert_true (g_cancellable_is_cancelled (artwork));
+	gtk_widget_destroy (GTK_WIDGET (pane));
+	g_object_unref (pane);
+	nemo_file_unref (file);
+	g_assert_cmpint (g_unlink ("cached-poster.png"), ==, 0);
+	g_assert_cmpint (g_unlink (path), ==, 0);
+}
+
+static void
+test_embedded_mp3_cover (void)
+{
+	g_autoptr (GdkPixbuf) cover = new_test_pixbuf ();
+	const char *path = "with-cover.mp3";
+	g_assert_true (gdk_pixbuf_save (cover, "cover.png", "png", NULL, NULL));
+
+	g_autoptr (GError) error = NULL;
+	g_autoptr (GSubprocess) fixture = g_subprocess_new (
+		G_SUBPROCESS_FLAGS_NONE, &error, "/usr/bin/ffmpeg", "-v", "error", "-nostdin",
+		"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-i", "cover.png",
+		"-map", "0:a:0", "-map", "1:v:0", "-c:a", "libmp3lame", "-c:v", "copy",
+		"-t", "1", "-id3v2_version", "3", "-metadata:s:v", "comment=Cover (front)",
+		path, NULL);
+	g_assert_no_error (error);
+	g_assert_true (g_subprocess_wait_check (fixture, NULL, &error));
+	g_assert_no_error (error);
+	g_assert_cmpint (g_unlink ("cover.png"), ==, 0);
+	NemoFile *file = load_test_file (path);
+	NemoPreviewPane *pane = new_test_pane ();
+
+	nemo_preview_pane_set_file (pane, file);
+	g_assert_true (pane->media_is_audio);
+	gint64 deadline = g_get_monotonic_time () + 8 * G_TIME_SPAN_SECOND;
+	while (pane->audio_cover_displayed < AUDIO_COVER_EMBEDDED_IMAGE && pane->pipeline != NULL &&
+	       g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (1000);
+	}
+	g_assert_cmpuint (pane->audio_cover_displayed, ==, AUDIO_COVER_EMBEDDED_IMAGE);
+	GdkPixbuf *pixbuf = gtk_image_get_pixbuf (GTK_IMAGE (pane->audio_icon));
+	g_assert_nonnull (pixbuf);
+	g_assert_cmpint (gdk_pixbuf_get_width (pixbuf), ==, 128);
+	g_assert_cmpuint (gdk_pixbuf_read_pixels (pixbuf)[0], ==, 255);
+	nemo_preview_pane_clear (pane);
+	gtk_widget_destroy (GTK_WIDGET (pane));
+	g_object_unref (pane);
+	nemo_file_unref (file);
+	g_assert_cmpint (g_unlink (path), ==, 0);
 }
 
 static void
@@ -633,12 +778,15 @@ main (int argc, char **argv)
 	g_test_add_func ("/preview-pane/thumbnail-worker", test_thumbnail_worker);
 	g_test_add_func ("/preview-pane/details-ownership", test_details_ownership);
 	g_test_add_func ("/preview-pane/hex-fallback", test_hex_fallback);
+	g_test_add_func ("/preview-pane/text-and-icon-routing", test_text_and_icon_routing);
 	g_test_add_func ("/preview-pane/directory-size-settles", test_directory_size_settles);
 #ifdef HAVE_DOCUMENT_PREVIEW
 	g_test_add_func ("/preview-pane/rich-document", test_rich_document_pane);
 #endif
 #ifdef HAVE_GSTREAMER
 	g_test_add_func ("/preview-pane/media-frame-lifetime", test_media_frame_lifetime);
+	g_test_add_func ("/preview-pane/video-poster-at-40-percent", test_video_poster_at_40_percent);
+	g_test_add_func ("/preview-pane/embedded-mp3-cover", test_embedded_mp3_cover);
 	g_test_add_func ("/preview-pane/media-long-4k-webm", test_long_webm);
 	g_test_add_func ("/preview-pane/media-missing-video-decoder", test_missing_video);
 	g_test_add_func ("/preview-pane/media-loading-timeout", test_loading_timeout);

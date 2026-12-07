@@ -2789,29 +2789,15 @@ test_player_audio_effects (void)
 #include "test-media-loudness.h"
 #endif
 
-static void
-expected_session_manager_warning (const gchar *domain,
-                                  GLogLevelFlags level,
-                                  const gchar *message,
-                                  gpointer user_data)
+static gboolean
+is_unexpected_test_log (const char *domain, GLogLevelFlags level,
+                        const char *message, gpointer user_data)
 {
-    (void) domain;
-    (void) level;
-    (void) user_data;
-
-    if (g_str_has_prefix (
-            message, "Could not inhibit power management:") &&
-        g_strstr_len (
-            message, -1,
-            "org.freedesktop.DBus.Error.NameHasNoOwner") &&
-        g_strstr_len (
-            message, -1, "org.gnome.SessionManager")) {
-        g_test_message (
-            "Expected isolated-session warning: %s", message);
-        return;
-    }
-
-    g_error ("Unexpected Nemo warning: %s", message);
+	return !(g_strcmp0 (domain, "Nemo") == 0 &&
+	         (level & G_LOG_LEVEL_WARNING) &&
+	         g_str_has_prefix (message, "Could not inhibit power management:") &&
+	         strstr (message, "org.freedesktop.DBus.Error.NameHasNoOwner") &&
+	         strstr (message, "org.gnome.SessionManager"));
 }
 
 int
@@ -2831,9 +2817,7 @@ main (int argc, char **argv)
 	g_setenv ("NO_AT_BRIDGE", "1", TRUE);
 	test_program = argv[0];
 	gtk_test_init (&argc, &argv, NULL);
-	g_log_set_always_fatal (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL);
-	g_log_set_handler ("Nemo", G_LOG_LEVEL_WARNING,
-	                   expected_session_manager_warning, NULL);
+	g_test_log_set_fatal_handler (is_unexpected_test_log, NULL);
 	g_assert_cmpstr (gdk_display_get_name (gdk_display_get_default ()), ==, g_getenv ("DISPLAY"));
 	g_test_message ("GTK display: %s", gdk_display_get_name (gdk_display_get_default ()));
 #ifdef HAVE_GSTREAMER

@@ -227,7 +227,7 @@ struct NemoViewDetails
 	NemoFile *directory_as_file;
 	NemoFile *parent_entry;
 	GList *operation_selection_cache;
-	GList *directory_size_requests;
+	GHashTable *directory_size_requests;
 	NemoFile *location_popup_directory_as_file;
 	NemoBookmarkList *bookmarks;
 	GdkEventButton *location_popup_event;
@@ -2808,6 +2808,15 @@ have_bulk_rename_tool (void)
 }
 
 static void
+release_directory_size (gpointer data)
+{
+	NemoFile *file = data;
+	if (--file->details->directory_size_users == 0)
+		nemo_file_cancel_directory_size (file);
+	nemo_file_unref (file);
+}
+
+static void
 nemo_view_init (NemoView *view)
 {
 	AtkObject *atk_object;
@@ -2829,6 +2838,8 @@ nemo_view_init (NemoView *view)
 				       (GDestroyNotify)file_and_directory_free,
 				       NULL);
 
+	view->details->directory_size_requests =
+		g_hash_table_new_full (g_direct_hash, g_direct_equal, release_directory_size, NULL);
 	view->details->filter_score_cache =
 		g_hash_table_new (g_direct_hash, g_direct_equal);
 
@@ -3156,6 +3167,7 @@ nemo_view_finalize (GObject *object)
     }
 #endif
 	g_hash_table_destroy (view->details->non_ready_files);
+	g_hash_table_destroy (view->details->directory_size_requests);
 	g_hash_table_destroy (view->details->filter_score_cache);
 
 	G_OBJECT_CLASS (nemo_view_parent_class)->finalize (object);
@@ -3443,65 +3455,53 @@ idle_timer_report (gpointer user_data)
 
 
 static void
+track_directory_size (NemoView *view, NemoFile *file)
+{
+	if (!g_hash_table_contains (view->details->directory_size_requests, file)) {
+		file->details->directory_size_users++;
+		g_hash_table_add (view->details->directory_size_requests, nemo_file_ref (file));
+	}
+}
+
+static gboolean
+view_can_auto_calculate_sizes (NemoView *view)
+{
+	if (view->details->model == NULL)
+		return FALSE;
+
+	g_autoptr (GFile) location = nemo_directory_get_location (view->details->model);
+	g_autofree char *path = g_file_is_native (location) ? g_file_get_path (location) : NULL;
+	return path != NULL && !g_str_equal (path, "/") &&
+	       !g_str_equal (path, "/proc") && !g_str_has_prefix (path, "/proc/") &&
+	       !g_str_equal (path, "/sys") && !g_str_has_prefix (path, "/sys/") &&
+	       !g_str_equal (path, "/dev") && !g_str_has_prefix (path, "/dev/");
+}
+
+static void
+auto_calculate_directory_size (NemoView *view, NemoFile *file)
+{
+	if (!nemo_file_is_directory (file) || nemo_file_is_parent_entry (file))
+		return;
+
+	track_directory_size (view, file);
+	if (!file->details->show_calculated_size ||
+	    file->details->deep_counts_status == NEMO_REQUEST_NOT_STARTED)
+		nemo_file_calculate_directory_size (file);
+}
+
+static void
 nemo_view_auto_calculate_sizes (NemoView *view)
 {
-    GList *files;
-    char *uri, *path;
-    GFile *location;
+	if (!view_can_auto_calculate_sizes (view))
+		return;
 
-    if (view->details->model == NULL)
-        return;
-
-    uri = nemo_view_get_uri (view);
-    if (uri == NULL)
-        return;
-
-    location = g_file_new_for_uri (uri);
-    g_free (uri);
-
-    path = g_file_is_native (location)
-        ? g_file_get_path (location) : NULL;
-    g_object_unref (location);
-
-    if (path == NULL)
-        return;
-
-    gboolean excluded =
-        g_strcmp0 (path, "/") == 0 ||
-        g_strcmp0 (path, "/proc") == 0 ||
-        g_str_has_prefix (path, "/proc/") ||
-        g_strcmp0 (path, "/sys") == 0 ||
-        g_str_has_prefix (path, "/sys/") ||
-        g_strcmp0 (path, "/dev") == 0 ||
-        g_str_has_prefix (path, "/dev/");
-
-    g_free (path);
-    if (excluded)
-        return;
-
-    files = nemo_directory_get_file_list (view->details->model);
-
-    for (GList *item = files; item != NULL; item = item->next) {
-        NemoFile *file = item->data;
-
-        if (!nemo_file_is_directory (file) ||
-            nemo_file_is_parent_entry (file) ||
-            !nemo_view_should_show_file (view, file) ||
-            file->details->calculated_size_pending)
-            continue;
-
-        if (g_list_find (view->details->directory_size_requests,
-                         file) != NULL)
-            continue;
-
-        view->details->directory_size_requests =
-            g_list_prepend (view->details->directory_size_requests,
-                            nemo_file_ref (file));
-
-        nemo_file_calculate_directory_size (file);
-    }
-
-    nemo_file_list_free (files);
+	GList *files = nemo_directory_get_file_list (view->details->model);
+	for (GList *item = files; item != NULL; item = item->next) {
+		NemoFile *file = item->data;
+		if (nemo_view_should_show_file (view, file))
+			auto_calculate_directory_size (view, file);
+	}
+	nemo_file_list_free (files);
 }
 
 static void
@@ -4240,28 +4240,31 @@ process_old_files (NemoView *view)
 
 		g_signal_emit (view, signals[END_FILE_CHANGES], 0);
 
-        /* Automatically count directories added after initial loading. */
-        if (files_added != NULL && !view->details->loading)
-            nemo_view_auto_calculate_sizes (view);
+		if (!view->details->loading && files_added != NULL &&
+		    view_can_auto_calculate_sizes (view)) {
+			for (GList *added = files_added; added != NULL; added = added->next) {
+				FileAndDirectory *entry = added->data;
+				if (entry->directory == view->details->model)
+					auto_calculate_directory_size (view, entry->file);
+			}
+		}
 
-        /* Restart only counts explicitly invalidated by Nemo.
-         * Completion notifications must not trigger another scan. */
-        if (!view->details->loading) {
-            for (GList *changed = files_changed;
-                 changed != NULL; changed = changed->next) {
-                FileAndDirectory *entry = changed->data;
-                NemoFile *file = entry->file;
+		/* Only restart invalidated counts. Completion also emits a change. */
+		for (GList *changed = files_changed; changed != NULL; changed = changed->next) {
+			FileAndDirectory *entry = changed->data;
+			NemoFile *file = entry->file;
 
-                if (entry->directory == view->details->model &&
-                    g_list_find (view->details->directory_size_requests,
-                                 file) != NULL &&
-                    file->details->show_calculated_size &&
-                    !file->details->calculated_size_pending &&
-                    file->details->deep_counts_status ==
-                        NEMO_REQUEST_NOT_STARTED)
-                    nemo_file_calculate_directory_size (file);
-            }
-        }
+			if (entry->directory != view->details->model ||
+			    !g_hash_table_contains (view->details->directory_size_requests, file))
+				continue;
+
+			if (!nemo_directory_contains_file (entry->directory, file)) {
+				g_hash_table_remove (view->details->directory_size_requests, file);
+			} else if (!view->details->loading &&
+			           file->details->deep_counts_status == NEMO_REQUEST_NOT_STARTED) {
+				nemo_file_calculate_directory_size (file);
+			}
+		}
 
 		if (files_changed != NULL) {
 			selection = nemo_view_get_selection (view);
@@ -7425,12 +7428,8 @@ nemo_view_calculate_directory_sizes (NemoView *view)
 	for (GList *item = selection; item != NULL; item = item->next) {
 		NemoFile *file = item->data;
 		if (nemo_file_is_directory (file) && !nemo_file_is_parent_entry (file)) {
-			if (!file->details->calculated_size_pending) {
-				if (g_list_find (view->details->directory_size_requests, file) == NULL)
-					view->details->directory_size_requests = g_list_prepend (
-						view->details->directory_size_requests, nemo_file_ref (file));
-				nemo_file_calculate_directory_size (file);
-			}
+			track_directory_size (view, file);
+			nemo_file_calculate_directory_size (file);
 			calculated = TRUE;
 		}
 	}
@@ -11740,11 +11739,7 @@ nemo_view_stop_loading (NemoView *view)
 {
 	g_return_if_fail (NEMO_IS_VIEW (view));
 
-	GList *size_requests = view->details->directory_size_requests;
-	view->details->directory_size_requests = NULL;
-	for (GList *item = size_requests; item != NULL; item = item->next)
-		nemo_file_cancel_directory_size (item->data);
-	nemo_file_list_free (size_requests);
+	g_hash_table_remove_all (view->details->directory_size_requests);
 
     if (view->details->window) {
         GtkUIManager *ui_manager;

@@ -1,3 +1,16 @@
+nemo (6.6.3+zena.smpl1.4.106+driocan1~rc1) zena; urgency=medium
+
+  * Generate the cancellable video poster at 40 percent independently of the
+    thumbnail cache, and read embedded MP3 artwork with a cached fallback.
+  * Keep icon previews consistent, including on metadata changes, and
+    preserve text previews for executable TXT files.
+  * Preserve the saved preview width across window resizing and pane toggles.
+  * Keep directory-size requests shared across views and process added
+    directories incrementally.
+  * Add release regressions for Zena and document the Noble amd64 build.
+
+ -- Nemo SMPL Zena contributors <183621377+driocan@users.noreply.github.com>  Mon, 07 Dec 2026 22:30:00 +0100
+
 nemo (6.6.3+zena.smpl1.4.105+driocan3) zena; urgency=medium
 
   * Add asynchronous video poster preview at 40 percent.

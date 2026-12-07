@@ -145,6 +145,9 @@ struct NemoFileDetails
 	/* Mount for mountpoint or the references GMount for a "mountable" */
 	GMount *mount;
 	
+	/* Views interested in a calculated size, tracked on the main thread. */
+	guint directory_size_users;
+
 	/* boolean fields: bitfield to save space, since there can be
            many NemoFile objects. */
 

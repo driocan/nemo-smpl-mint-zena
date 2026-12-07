@@ -1,105 +1,125 @@
 # Nemo SMPL — Linux Mint Zena Custom Edition
 
-An unofficial customization of Nemo SMPL for Linux Mint Zena,
-maintained by the GitHub user driocan.
-
-Based on Nemo 6.6.3 and Nemo SMPL 1.4.104.
+An independent community edition maintained by driocan, based on Nemo 6.6.3
+and Nemo SMPL 1.4.106.
 
 ## English
 
-### Improvements
+### Preview and folder sizes
 
-- Automatic calculation of folder sizes.
-- Fix for desktop icon container structure layout and related crashes.
-- File icons displayed instead of text or hexadecimal previews
-  for executable files, shell scripts, AppImages and launchers.
-- Debian build configuration adapted for Linux Mint Zena.
+- Open the Preview Pane with **Alt+F3**. For a seekable local video, Nemo
+  generates a poster at 40% of its duration in the background. The normal
+  GStreamer preview remains available during generation and if the poster
+  cannot be generated.
+- MP3 previews show embedded album art when present. Nemo can use a cached
+  cover or display the audio file icon as a fallback.
+- Executable `.txt` files identified as text open in the text preview,
+  including uppercase extensions. Scripts, launchers, AppImages and archives
+  display their file-type icons. Archive browsing and native document previews
+  remain available for supported formats.
+- Nemo restores the Preview Pane and its last chosen width in file-manager
+  windows. A smaller window can constrain the displayed width temporarily.
+- Nemo calculates sizes of visible subdirectories of local folders in the
+  background, excluding the filesystem root and the `/dev`, `/proc` and
+  `/sys` trees. One scan is shared by views of the same directory. Space can
+  request or refresh the total for selected folders.
+- The Zena edition includes the desktop icon container layout fix.
 
-### Build configuration
+### Build and test on Zena
 
-Optional ProjectM support has been disabled because the required
-development dependency was unavailable in the target build environment.
+Use Linux Mint 22.3 Zena with Cinnamon on amd64, or Ubuntu 24.04 Noble amd64
+with the matching signed Zena packages. The Debian recipe uses GStreamer and
+`ffmpeg` for multimedia and builds with optional ProjectM support
+disabled.
 
-### Compatibility
+Install the build dependencies from `debian/control`. Run the build as a
+regular user from the checkout on a supported local filesystem such as
+ext4. The release tests use a second filesystem, normally `/dev/shm`, for
+cross-filesystem exercises.
 
-Developed and tested on Linux Mint Zena with Cinnamon.
+```sh
+sudo apt install build-essential fakeroot
+sudo apt-get build-dep .
+dpkg-buildpackage -b -uc -us -j3
+```
 
-Compatibility with other Linux Mint versions and distributions
-has not yet been verified.
+The build runs the release gate and writes the DEBs to the parent directory.
+To run the entire registered Meson suite on amd64, provide the same secondary
+filesystem used by the gate:
 
-### Building from source
+```sh
+NEMO_TEST_CROSS_FS_ROOT=/dev/shm NEMO_TEST_REQUIRE_RAW=1 \
+  meson test -C obj-x86_64-linux-gnu --print-errorlogs
+```
 
-Follow the original project's instructions for installing build
-dependencies. Then, from the project root:
-
-    DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -Pnocheck -b -uc -us -j2
-
-The resulting Debian packages are created in the parent directory.
-
-Back up your existing Nemo installation before replacing system packages.
-
-### Credits
-
-Based on the work of the Nemo developers at Linux Mint and the
-Nemo SMPL developers.
-
-Upstream Nemo SMPL:
-https://github.com/smpl-os/nemo-smpl
-
-This is an independent community edition, not an official Linux Mint
-or Nemo SMPL release.
-
-Original copyright notices and license files are preserved.
-
----
+The packages replace the distribution's Nemo packages. Install `nemo`,
+`nemo-data` and `libnemo-extension1` from the same build. Use the matching
+`gir1.2-nemo-3.0` and `libnemo-extension-dev` if installed. After an upgrade,
+log out and back in to reload Nemo and its desktop process. Verify desktop
+icon placement and Preview Pane resizing in a real Cinnamon session.
 
 ## Italiano
 
-### Miglioramenti
+### Anteprima e dimensioni delle cartelle
 
-- Calcolo automatico delle dimensioni delle cartelle.
-- Correzione di un problema nella struttura interna del contenitore
-  delle icone del desktop, responsabile di arresti anomali.
-- Visualizzazione delle icone invece delle anteprime testuali
-  o esadecimali per eseguibili, script shell, AppImage e launcher.
-- Adattamento della configurazione di compilazione Debian
-  per Linux Mint Zena.
+- Aprire il pannello Anteprima con **Alt+F3**. Per un video locale che consente
+  lo spostamento lungo la riproduzione, Nemo genera in background un
+  fotogramma al 40% della durata. L'anteprima GStreamer resta disponibile
+  durante la generazione e se il fotogramma non può essere prodotto.
+- L'anteprima degli MP3 mostra la copertina incorporata, se presente. In
+  alternativa Nemo può usare una copertina dalla cache o mostrare l'icona
+  del file audio.
+- I file eseguibili `.txt` riconosciuti come testo si aprono nell'anteprima
+  testuale, anche con estensione maiuscola. Script, launcher, AppImage e
+  archivi mostrano le rispettive icone. La navigazione negli archivi e
+  l'anteprima nativa dei documenti restano disponibili per i formati supportati.
+- Nemo ripristina il pannello Anteprima e l'ultima larghezza selezionata
+  nelle finestre del gestore file. Una finestra più stretta può limitare
+  temporaneamente la larghezza visualizzata.
+- Nemo calcola in background le dimensioni delle sottocartelle visibili
+  nelle posizioni locali, escludendo la radice del filesystem e gli alberi
+  `/dev`, `/proc` e `/sys`. Le viste della stessa cartella condividono il
+  calcolo. La barra spaziatrice può richiedere o aggiornare il totale per
+  le cartelle selezionate.
+- L'edizione Zena include la correzione della struttura del contenitore
+  delle icone del desktop.
 
-### Configurazione di compilazione
+### Compilazione e test per Zena
 
-Il supporto opzionale a ProjectM è stato disabilitato perché
-la dipendenza di sviluppo richiesta non era disponibile
-nell'ambiente di compilazione utilizzato.
+Usare Linux Mint 22.3 Zena con Cinnamon su amd64 oppure Ubuntu 24.04 Noble
+amd64 con i pacchetti Zena firmati. La configurazione Debian usa GStreamer e
+`ffmpeg` per i contenuti multimediali e compila con il supporto
+opzionale a ProjectM disabilitato.
 
-### Compatibilità
+Installare le dipendenze di compilazione da `debian/control`. Compilare
+come utente normale dalla directory del progetto su un filesystem locale
+supportato, ad esempio ext4. I test di rilascio usano un secondo filesystem,
+di norma `/dev/shm`, per le prove tra filesystem distinti.
 
-Sviluppato e provato su Linux Mint Zena con Cinnamon.
+```sh
+sudo apt install build-essential fakeroot
+sudo apt-get build-dep .
+dpkg-buildpackage -b -uc -us -j3
+```
 
-La compatibilità con altre versioni di Mint e altre distribuzioni
-non è ancora stata verificata.
+La compilazione esegue i test richiesti per la release e genera i DEB nella
+directory superiore. Per eseguire tutti i test Meson registrati su amd64,
+usare lo stesso filesystem secondario:
 
-### Compilazione dai sorgenti
+```sh
+NEMO_TEST_CROSS_FS_ROOT=/dev/shm NEMO_TEST_REQUIRE_RAW=1 \
+  meson test -C obj-x86_64-linux-gnu --print-errorlogs
+```
 
-Installare le dipendenze seguendo la documentazione originale,
-quindi eseguire dalla directory principale del progetto:
+I pacchetti sostituiscono Nemo della distribuzione. Installare `nemo`,
+`nemo-data` e `libnemo-extension1` della stessa build. Se installati, usare
+anche `gir1.2-nemo-3.0` e `libnemo-extension-dev` corrispondenti. Dopo un
+aggiornamento, uscire dalla sessione e rientrare per riavviare Nemo e il
+processo del desktop. Verificare in una sessione Cinnamon reale la posizione
+delle icone del desktop e il ridimensionamento del pannello Anteprima.
 
-    DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -Pnocheck -b -uc -us -j2
+## Credits / Riconoscimenti
 
-I pacchetti Debian vengono generati nella directory superiore.
-
-Prima di sostituire pacchetti di sistema, conservare una copia
-di sicurezza dell'installazione Nemo funzionante.
-
-### Riconoscimenti
-
-Questo progetto deriva dal lavoro degli sviluppatori di Nemo
-di Linux Mint e degli sviluppatori di Nemo SMPL.
-
-Progetto originale:
-https://github.com/smpl-os/nemo-smpl
-
-Questa è una versione comunitaria indipendente, non una release
-ufficiale di Linux Mint o Nemo SMPL.
-
-Tutti gli avvisi di copyright e i file delle licenze originali
-vengono conservati.
+Based on the work of the Nemo developers at Linux Mint and the
+[Nemo SMPL developers](https://github.com/smpl-os/nemo-smpl).
+Original copyright notices and licenses apply.

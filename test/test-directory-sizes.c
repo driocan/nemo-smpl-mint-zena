@@ -383,6 +383,66 @@ test_parallel_cancel_and_retry (void)
     g_object_unref (application);
 }
 
+static gboolean
+shared_count_log_is_fatal (const char *domain, GLogLevelFlags level,
+                           const char *message, gpointer data)
+{
+    /* The isolated desktop can use the distribution's generic GTK theme. */
+    return !(g_strcmp0 (domain, "Nemo") == 0 &&
+             (level & G_LOG_LEVEL_WARNING) &&
+             (g_str_has_prefix (message, "Current gtk theme is not known to have nemo support (") ||
+              g_str_equal (message, "The theme appears to have no nemo support.  Adding some...")));
+}
+
+static void
+test_shared_automatic_count (void)
+{
+    if (!g_test_subprocess ()) {
+        g_test_trap_subprocess (NULL, 30000000, 0);
+        g_test_trap_assert_passed ();
+        return;
+    }
+    g_test_log_set_fatal_handler (shared_count_log_is_fatal, NULL);
+    application = nemo_main_application_get_singleton ();
+    g_assert_true (g_application_register (G_APPLICATION (application), NULL, NULL));
+    g_settings_set_string (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER, "list-view");
+    g_settings_set_boolean (nemo_preferences, NEMO_PREFERENCES_IGNORE_VIEW_METADATA, TRUE);
+    Fixture fixture = fixture_new ();
+    NemoWindow *second = nemo_application_create_window (application, gdk_screen_get_default ());
+    NemoWindowSlot *slot = nemo_window_get_active_slot (second);
+    nemo_window_slot_open_location (slot, fixture.origin, NEMO_WINDOW_OPEN_FLAG_SAME_SLOT);
+    gtk_widget_show (GTK_WIDGET (second));
+    WAIT_FOR (slot_at (slot, fixture.origin));
+
+    /* A directory added after both views finish loading has one shared scan. */
+    g_autoptr (GFile) location = g_file_get_child (fixture.origin, "parallel-shared");
+    g_autoptr (GFile) item = g_file_get_child (location, "data");
+    g_autofree char *path = g_file_get_path (item);
+    g_assert_true (g_file_make_directory (location, NULL, NULL));
+    g_assert_true (g_file_set_contents (path, "1234", 4, NULL));
+    NemoFile *file = nemo_file_get (location);
+    WAIT_FOR (file->details->directory_size_users == 2 && file->details->calculated_size_pending);
+    gtk_widget_destroy (GTK_WIDGET (second));
+    WAIT_FOR (file->details->directory_size_users == 1);
+    g_assert_true (file->details->calculated_size_pending);
+
+    g_mutex_lock (&worker_lock);
+    release_workers = TRUE;
+    g_cond_broadcast (&worker_cond);
+    g_mutex_unlock (&worker_lock);
+    WAIT_FOR (!file->details->calculated_size_pending);
+    goffset size;
+    g_assert_cmpint (nemo_file_get_deep_counts (file, NULL, NULL, NULL, NULL, &size, TRUE),
+                     ==, NEMO_REQUEST_DONE);
+    g_assert_cmpint (size, ==, 4);
+    g_assert_true (g_file_delete (item, NULL, NULL));
+    g_assert_true (g_file_delete (location, NULL, NULL));
+    WAIT_FOR (file->details->directory_size_users == 0);
+    nemo_file_unref (file);
+    fixture_clear (&fixture);
+    g_object_unref (application);
+}
+
 static void
 test_enumeration_failure_and_retry (void)
 {
@@ -634,5 +694,6 @@ main (int argc, char **argv)
     g_test_add_func ("/directory-sizes/large-tree-responsive", test_large_scan);
     g_test_add_func ("/directory-sizes/parallel-cancel-and-retry", test_parallel_cancel_and_retry);
     g_test_add_func ("/directory-sizes/enumeration-failure-and-retry", test_enumeration_failure_and_retry);
+    g_test_add_func ("/directory-sizes/shared-automatic-count", test_shared_automatic_count);
     return g_test_run ();
 }

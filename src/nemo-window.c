@@ -3048,71 +3048,72 @@ preview_disconnect_view (NemoWindow *window)
 	window->details->preview_selection_handler_id = 0;
 }
 
-/* Save the preview width when the divider position changes. */
 static void
-remember_preview_width_cb (GObject *object,
-                           GParamSpec *pspec,
-                           gpointer user_data)
+save_preview_width (GtkPaned *paned)
 {
-    NemoWindow *window = NEMO_WINDOW (user_data);
-    GtkWidget *widget = GTK_WIDGET (object);
-    gint total, width;
+	int width = gtk_widget_get_allocated_width (GTK_WIDGET (paned)) -
+	            gtk_paned_get_position (paned);
 
-    if (!window->details->preview_pane_visible)
-        return;
-
-    total = gtk_widget_get_allocated_width (widget);
-    width = total - gtk_paned_get_position (GTK_PANED (widget));
-
-    if (total > 400 && width > 100 && width < total - 150 &&
-        g_settings_get_int (nemo_preview_pane_preferences,
-                            "pane-width") != width)
-        g_settings_set_int (nemo_preview_pane_preferences,
-                            "pane-width", width);
+	if (width >= 150 &&
+	    g_settings_get_int (nemo_preview_pane_preferences, "pane-width") != width)
+		g_settings_set_int (nemo_preview_pane_preferences, "pane-width", width);
 }
 
-/* Restore the width after GTK has allocated the inner pane. */
+/* GtkPaned also changes position during allocation, including window resizes. */
 static void
-restore_preview_width_cb (GtkWidget *widget,
-                          GtkAllocation *allocation,
-                          gpointer user_data)
+remember_preview_width_cb (GtkPaned *paned, GParamSpec *pspec, NemoWindow *window)
 {
-    NemoWindow *window = NEMO_WINDOW (user_data);
-    gint saved, width;
+	if (!window->details->preview_pane_visible || window->details->zen_mode ||
+	    !gtk_widget_get_mapped (window->details->preview_pane))
+		return;
 
-    if (!window->details->preview_pane_visible ||
-        allocation->width <= 350)
-        return;
+	g_autoptr (GdkEvent) event = gtk_get_current_event ();
+	if (event == NULL)
+		return;
 
-    saved = g_settings_get_int (nemo_preview_pane_preferences,
-                                "pane-width");
+	if ((event->type == GDK_KEY_PRESS && gtk_widget_has_focus (GTK_WIDGET (paned))) ||
+	    ((event->type == GDK_MOTION_NOTIFY || event->type == GDK_BUTTON_RELEASE ||
+	      event->type == GDK_TOUCH_UPDATE) &&
+	     gdk_event_get_window (event) == gtk_paned_get_handle_window (paned)))
+		save_preview_width (paned);
+}
 
-    width = CLAMP (saved, 150, allocation->width - 200);
+static gboolean
+preview_position_range (GtkPaned *paned, int total_width, int *lower, int *upper)
+{
+	int min_position, max_position;
+	g_object_get (paned, "min-position", &min_position,
+	              "max-position", &max_position, NULL);
+	*lower = MAX (min_position, 200);
+	*upper = MIN (max_position, total_width - 150);
+	return *lower <= *upper;
+}
 
-    g_signal_handlers_disconnect_by_func (
-        widget, restore_preview_width_cb, window);
+static void
+restore_preview_width_cb (GtkWidget *widget, GtkAllocation *allocation, NemoWindow *window)
+{
+	GtkPaned *paned = GTK_PANED (widget);
+	int lower, upper;
 
-    gtk_paned_set_position (GTK_PANED (widget),
-                            allocation->width - width);
+	if (!gtk_widget_get_visible (window->details->preview_pane) ||
+	    !preview_position_range (paned, allocation->width, &lower, &upper))
+		return;
 
-    g_signal_handlers_disconnect_by_func (
-        widget, remember_preview_width_cb, window);
-
-    g_signal_connect_object (
-        widget, "notify::position",
-        G_CALLBACK (remember_preview_width_cb),
-        window, 0);
+	int width = g_settings_get_int (nemo_preview_pane_preferences, "pane-width");
+	/* Bound old stored values before subtracting them from the new allocation. */
+	width = CLAMP (width, 150, allocation->width - 200);
+	g_signal_handlers_disconnect_by_func (widget, restore_preview_width_cb, window);
+	gtk_paned_set_position (paned, CLAMP (allocation->width - width, lower, upper));
+	g_signal_connect_object (widget, "notify::position",
+	                         G_CALLBACK (remember_preview_width_cb), window, 0);
 }
 
 void
 nemo_window_preview_pane_on (NemoWindow *window)
 {
-
-
 	g_return_if_fail (NEMO_IS_WINDOW (window));
 
-	/* Never display the preview pane on the desktop. */
-	if (NEMO_IS_DESKTOP_WINDOW (window))
+	if (NEMO_IS_DESKTOP_WINDOW (window) || window->details->disable_chrome)
 		return;
 
 	if (window->details->preview_pane_visible) {
@@ -3129,22 +3130,9 @@ nemo_window_preview_pane_on (NemoWindow *window)
 	                        NEMO_PREFERENCES_SHOW_PREVIEW_PANE, TRUE);
 #endif
 
-    /* Restore the saved width when the inner pane is ready. */
-    g_signal_handlers_disconnect_by_func (
-        window->details->preview_hpane,
-        remember_preview_width_cb, window);
-
-    g_signal_handlers_disconnect_by_func (
-        window->details->preview_hpane,
-        restore_preview_width_cb, window);
-
-    g_signal_connect_object (
-        window->details->preview_hpane,
-        "size-allocate",
-        G_CALLBACK (restore_preview_width_cb),
-        window, 0);
-
-    gtk_widget_queue_resize (window->details->preview_hpane);
+	g_signal_connect_object (window->details->preview_hpane, "size-allocate",
+	                         G_CALLBACK (restore_preview_width_cb), window, G_CONNECT_AFTER);
+	gtk_widget_queue_resize (window->details->preview_hpane);
 
 	preview_connect_view (window);
 	nemo_window_update_show_hide_ui_elements (window);
@@ -3153,24 +3141,16 @@ nemo_window_preview_pane_on (NemoWindow *window)
 void
 nemo_window_preview_pane_off (NemoWindow *window)
 {
-	gint position, total_width, pane_width;
-
 	g_return_if_fail (NEMO_IS_WINDOW (window));
 
 	if (!window->details->preview_pane_visible) {
 		return;
 	}
 
-	/* Save pane width before removing */
-	position = gtk_paned_get_position (
-		GTK_PANED (window->details->preview_hpane));
-	total_width = gtk_widget_get_allocated_width (
-		GTK_WIDGET (window->details->preview_hpane));
-	pane_width = total_width - position;
-	if (pane_width > 50) {
-		g_settings_set_int (nemo_preview_pane_preferences,
-				    "pane-width", pane_width);
-	}
+	g_signal_handlers_disconnect_by_func (window->details->preview_hpane,
+	                                      restore_preview_width_cb, window);
+	g_signal_handlers_disconnect_by_func (window->details->preview_hpane,
+	                                      remember_preview_width_cb, window);
 
 	preview_disconnect_view (window);
 
@@ -3202,39 +3182,23 @@ nemo_window_preview_pane_showing (NemoWindow *window)
 void
 nemo_window_preview_pane_resize (NemoWindow *window, int delta)
 {
-	gint position, total_width, new_pos, min_content, min_preview;
-
 	g_return_if_fail (NEMO_IS_WINDOW (window));
 
-	if (!window->details->preview_pane_visible) {
+	if (!window->details->preview_pane_visible || window->details->zen_mode)
 		return;
+
+	GtkPaned *paned = GTK_PANED (window->details->preview_hpane);
+	int total_width = gtk_widget_get_allocated_width (GTK_WIDGET (paned));
+	int lower, upper;
+	if (!preview_position_range (paned, total_width, &lower, &upper))
+		return;
+
+	int position = gtk_paned_get_position (paned);
+	int new_pos = CLAMP ((gint64) position - delta, lower, upper);
+	if (new_pos != position) {
+		gtk_paned_set_position (paned, new_pos);
+		save_preview_width (paned);
 	}
-
-	position = gtk_paned_get_position (
-		GTK_PANED (window->details->preview_hpane));
-	total_width = gtk_widget_get_allocated_width (
-		GTK_WIDGET (window->details->preview_hpane));
-
-	/* delta > 0 grows preview (moves divider left),
-	 * delta < 0 shrinks preview (moves divider right) */
-	new_pos = position - delta;
-
-	min_content = 200;
-	min_preview = 150;
-
-	if (new_pos < min_content) {
-		new_pos = min_content;
-	}
-	if (new_pos > total_width - min_preview) {
-		new_pos = total_width - min_preview;
-	}
-
-	gtk_paned_set_position (
-		GTK_PANED (window->details->preview_hpane), new_pos);
-
-	/* Persist new width */
-	g_settings_set_int (nemo_preview_pane_preferences,
-			    "pane-width", total_width - new_pos);
 }
 
 void
