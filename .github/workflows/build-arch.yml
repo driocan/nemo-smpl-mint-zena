@@ -21,7 +21,11 @@ permissions:
 
 jobs:
   bump:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    # Zena releases use the version in debian/changelog and the Zena build.
+    if: >-
+      github.repository == 'smpl-os/nemo-smpl' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
     uses: smpl-os/.github/.github/workflows/auto-release.yml@main
     with:
       version-file: meson.build
