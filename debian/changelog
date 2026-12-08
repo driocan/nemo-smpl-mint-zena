@@ -1,3 +1,12 @@
+nemo (6.6.3+zena.smpl1.4.106+driocan1) zena; urgency=medium
+
+  * Promote the tested RC1 to the stable, unofficial Nemo SMPL 1.4.106
+    edition for Linux Mint 22.3 Zena on amd64.
+  * Document checksum verification, APT simulation, installation and rollback
+    in English and Italian.
+
+ -- Nemo SMPL Zena contributors <183621377+driocan@users.noreply.github.com>  Tue, 08 Dec 2026 20:30:12 +0100
+
 nemo (6.6.3+zena.smpl1.4.106+driocan1~rc1) zena; urgency=medium
 
   * Generate the cancellable video poster at 40 percent independently of the

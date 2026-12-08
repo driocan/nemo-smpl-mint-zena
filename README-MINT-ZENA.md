@@ -1,9 +1,84 @@
-# Nemo SMPL — Linux Mint Zena Custom Edition
+# Nemo SMPL for Linux Mint 22.3 Zena
 
-An independent community edition maintained by driocan, based on Nemo 6.6.3
-and Nemo SMPL 1.4.106.
+Unofficial edition for Linux Mint 22.3 Zena amd64, maintained by driocan and
+based on Nemo 6.6.3 and Nemo SMPL 1.4.106.
+
+Edizione non ufficiale per Linux Mint 22.3 Zena amd64, mantenuta da driocan e
+basata su Nemo 6.6.3 e Nemo SMPL 1.4.106.
+
+**Stable Debian version / Versione Debian stabile** `6.6.3+zena.smpl1.4.106+driocan1`
 
 ## English
+
+### Save the previous version
+
+The packages replace the distribution's Nemo packages. Before installing,
+record the installed versions and save the matching DEBs in a separate
+directory. Use a fresh backup directory and keep it until you have tested
+the upgrade.
+
+```sh
+backup="$HOME/nemo-before-zena-1.4.106"
+(
+    set -e
+    mkdir "$backup"
+    cd "$backup"
+    for package in nemo nemo-data libnemo-extension1 gir1.2-nemo-3.0 libnemo-extension-dev nemo-dbg; do
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ]; then
+            dpkg-query -W -f='${Package}\t${Version}\n' "$package"
+        fi
+    done > installed-versions.tsv
+    while read -r package version; do
+        apt-get download "$package=$version"
+    done < installed-versions.tsv
+)
+```
+
+If APT cannot download a recorded version, obtain its exact DEB from the
+original repository or release before proceeding. For example, the RC1
+packages came from its GitHub Actions artifact.
+
+### Verify, simulate and install
+
+Download all six DEBs and `SHA256SUMS` from the [stable release][release]
+into a new directory. Open a terminal in that directory and run the checks
+below. The command includes the runtime packages and updates any matching
+optional packages already installed. `nemo-dbg` supplies debug symbols.
+
+```sh
+(
+    set -e
+    sha256sum -c SHA256SUMS
+    version='6.6.3+zena.smpl1.4.106+driocan1'
+    set -- "./nemo_${version}_amd64.deb" "./nemo-data_${version}_all.deb" \
+        "./libnemo-extension1_${version}_amd64.deb"
+    for package in gir1.2-nemo-3.0 libnemo-extension-dev nemo-dbg; do
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ]; then
+            set -- "$@" "./${package}_${version}_amd64.deb"
+        fi
+    done
+    sudo apt-get -s --no-remove install "$@"
+)
+```
+
+Review the simulation. To install, repeat the block with `-s` removed. Log
+out of Cinnamon and back in, then run `nemo --version`. Check desktop icon
+placement and Preview Pane resizing in that session.
+
+### Roll back
+
+From the backup directory, simulate the downgrade as a single transaction.
+If the proposed changes match your backup, run the same command without
+`-s`, then log out of Cinnamon and back in.
+
+```sh
+cd "$HOME/nemo-before-zena-1.4.106" &&
+    sudo apt-get -s --allow-downgrades --no-remove install ./*.deb
+```
+
+If an optional package was added after the backup and requires the new Nemo
+version, remove that optional package before restoring. Use
+`installed-versions.tsv` to check the package versions after rollback.
 
 ### Preview and folder sizes
 
@@ -51,13 +126,77 @@ writes the DEBs to the parent directory. To rerun the gate separately on amd64:
 python3 test/run-release-regressions.py --all obj-x86_64-linux-gnu
 ```
 
-The packages replace the distribution's Nemo packages. Install `nemo`,
-`nemo-data` and `libnemo-extension1` from the same build. Use the matching
-`gir1.2-nemo-3.0` and `libnemo-extension-dev` if installed. After an upgrade,
-log out and back in to reload Nemo and its desktop process. Verify desktop
-icon placement and Preview Pane resizing in a real Cinnamon session.
-
 ## Italiano
+
+### Salvare la versione precedente
+
+I pacchetti sostituiscono Nemo della distribuzione. Prima di installarli,
+registrare le versioni presenti e salvare i DEB corrispondenti in una nuova
+directory. Conservare la copia finché il collaudo è concluso.
+
+```sh
+backup="$HOME/nemo-before-zena-1.4.106"
+(
+    set -e
+    mkdir "$backup"
+    cd "$backup"
+    for package in nemo nemo-data libnemo-extension1 gir1.2-nemo-3.0 libnemo-extension-dev nemo-dbg; do
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ]; then
+            dpkg-query -W -f='${Package}\t${Version}\n' "$package"
+        fi
+    done > installed-versions.tsv
+    while read -r package version; do
+        apt-get download "$package=$version"
+    done < installed-versions.tsv
+)
+```
+
+Se APT non trova una versione registrata, procurarsi il DEB esatto dal
+repository o dal rilascio di origine prima di procedere. I pacchetti della
+RC1, ad esempio, provengono dal relativo artefatto di GitHub Actions.
+
+### Verificare, simulare e installare
+
+Scaricare i sei DEB e `SHA256SUMS` dalla [release stabile][release] in una
+nuova directory. Aprire il terminale in quella directory ed eseguire il blocco
+seguente. Il comando include i pacchetti necessari e aggiorna quelli opzionali
+già installati. `nemo-dbg` contiene i simboli di debug.
+
+```sh
+(
+    set -e
+    sha256sum -c SHA256SUMS
+    version='6.6.3+zena.smpl1.4.106+driocan1'
+    set -- "./nemo_${version}_amd64.deb" "./nemo-data_${version}_all.deb" \
+        "./libnemo-extension1_${version}_amd64.deb"
+    for package in gir1.2-nemo-3.0 libnemo-extension-dev nemo-dbg; do
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" = installed ]; then
+            set -- "$@" "./${package}_${version}_amd64.deb"
+        fi
+    done
+    sudo apt-get -s --no-remove install "$@"
+)
+```
+
+Controllare l'esito della simulazione. Per installare, ripetere il blocco
+togliendo `-s`. Uscire dalla sessione Cinnamon, rientrare ed eseguire
+`nemo --version`. Verificare la posizione delle icone del desktop e il
+ridimensionamento del pannello Anteprima nella stessa sessione.
+
+### Ripristinare la versione precedente
+
+Dalla directory di backup, simulare il ripristino in un'unica operazione.
+Se le modifiche proposte corrispondono al backup, ripetere il comando senza
+`-s`, quindi uscire dalla sessione Cinnamon e rientrare.
+
+```sh
+cd "$HOME/nemo-before-zena-1.4.106" &&
+    sudo apt-get -s --allow-downgrades --no-remove install ./*.deb
+```
+
+Se un pacchetto opzionale aggiunto dopo il backup richiede la versione più
+recente di Nemo, rimuoverlo prima del ripristino. Usare
+`installed-versions.tsv` per controllare le versioni dopo il ripristino.
 
 ### Anteprima e dimensioni delle cartelle
 
@@ -112,15 +251,20 @@ separatamente su amd64:
 python3 test/run-release-regressions.py --all obj-x86_64-linux-gnu
 ```
 
-I pacchetti sostituiscono Nemo della distribuzione. Installare `nemo`,
-`nemo-data` e `libnemo-extension1` della stessa build. Se installati, usare
-anche `gir1.2-nemo-3.0` e `libnemo-extension-dev` corrispondenti. Dopo un
-aggiornamento, uscire dalla sessione e rientrare per riavviare Nemo e il
-processo del desktop. Verificare in una sessione Cinnamon reale la posizione
-delle icone del desktop e il ridimensionamento del pannello Anteprima.
-
 ## Credits / Riconoscimenti
 
-Based on the work of the Nemo developers at Linux Mint and the
-[Nemo SMPL developers](https://github.com/smpl-os/nemo-smpl).
-Original copyright notices and licenses apply.
+Based on the work of the [Nemo developers at Linux Mint][nemo] and the
+[Nemo SMPL developers][smpl]. Their original copyright and license notices
+are preserved. See the [project license files][copying] and the
+[Debian copyright notices][copyright].
+
+Basato sul lavoro degli [sviluppatori di Nemo di Linux Mint][nemo] e degli
+[sviluppatori di Nemo SMPL][smpl]. Le licenze e le attribuzioni originali
+sono preservate. Consultare i [file di licenza del progetto][copying] e le
+[attribuzioni dei pacchetti Debian][copyright].
+
+[release]: https://github.com/driocan/nemo-smpl-mint-zena/releases/tag/6.6.3%2Bzena.smpl1.4.106%2Bdriocan1
+[nemo]: https://github.com/linuxmint/nemo
+[smpl]: https://github.com/smpl-os/nemo-smpl
+[copying]: COPYING
+[copyright]: debian/copyright

@@ -4,6 +4,10 @@ This guide covers installation across different distributions and methods.
 
 ## 📦 Quick Start by Distribution
 
+### Linux Mint 22.3 Zena / amd64
+
+For this repository's unofficial Zena edition, follow the bilingual [Zena installation and rollback guide](README-MINT-ZENA.md).
+
 ### Arch Linux / smplOS
 
 **Via official repositories:**

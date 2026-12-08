@@ -39,6 +39,10 @@ the request. Unreadable contents are reported as an incomplete total.
 
 ## Installation
 
+### Linux Mint 22.3 Zena / amd64
+
+This repository ships an unofficial Zena edition. See the bilingual [Zena guide](README-MINT-ZENA.md) for the stable packages, APT simulation and rollback.
+
 ### Arch Linux / smplOS
 
 ```bash
