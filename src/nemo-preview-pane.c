@@ -90,6 +90,9 @@ struct _NemoPreviewPane
 	gboolean	 video_playing;
 	gboolean	 video_ready;
 	gboolean	 media_is_audio;
+	gboolean	 media_async_done;
+	gboolean	 media_streams_selected;
+	gboolean	 media_has_video;
 	guint		 media_load_timeout_id;
 #endif
 	cairo_surface_t	*frame_surface;
@@ -637,6 +640,9 @@ stop_video (NemoPreviewPane *self)
 	nemo_preview_media_frames_stop (g_steal_pointer (&self->video_frames));
 	self->video_playing = FALSE;
 	self->video_ready = FALSE;
+	self->media_async_done = FALSE;
+	self->media_streams_selected = FALSE;
+	self->media_has_video = FALSE;
 #endif
 	if (self->pipeline != NULL) {
 #ifdef NEMO_SMPL
@@ -729,17 +735,39 @@ video_bus_message_cb (GstBus     *bus,
 			show_media_error (self, error);
 		break;
 	}
+	case GST_MESSAGE_STREAMS_SELECTED: {
+		if (GST_MESSAGE_SRC (msg) == GST_OBJECT (self->pipeline)) {
+			guint i, n = gst_message_streams_selected_get_size (msg);
+
+			self->media_has_video = FALSE;
+			for (i = 0; i < n && !self->media_has_video; i++) {
+				GstStream *stream = gst_message_streams_selected_get_stream (msg, i);
+				self->media_has_video =
+					(gst_stream_get_stream_type (stream) & GST_STREAM_TYPE_VIDEO) != 0;
+				gst_object_unref (stream);
+			}
+			self->media_streams_selected = TRUE;
+			if (self->media_async_done) {
+				if (!self->media_is_audio && !self->media_has_video)
+					show_media_error (self, _("Unable to decode the video stream.\n"
+								 "Check that the required GStreamer video decoder is installed."));
+				else
+					media_load_complete (self);
+			}
+		}
+		break;
+	}
 	case GST_MESSAGE_ASYNC_DONE:
 		if (GST_MESSAGE_SRC (msg) == GST_OBJECT (self->pipeline)) {
-			gint video_streams;
-
 			self->video_ready = TRUE;
-			g_object_get (self->pipeline, "n-video", &video_streams, NULL);
-			if (!self->media_is_audio && video_streams == 0)
-				show_media_error (self, _("Unable to decode the video stream.\n"
-							 "Check that the required GStreamer video decoder is installed."));
-			else
-				media_load_complete (self);
+			self->media_async_done = TRUE;
+			if (self->media_streams_selected) {
+				if (!self->media_is_audio && !self->media_has_video)
+					show_media_error (self, _("Unable to decode the video stream.\n"
+								 "Check that the required GStreamer video decoder is installed."));
+				else
+					media_load_complete (self);
+			}
 		}
 		break;
 	case GST_MESSAGE_STATE_CHANGED:
@@ -1175,11 +1203,11 @@ load_media_preview (NemoPreviewPane *self,
 		return;
 	}
 
-	self->pipeline = gst_element_factory_make ("playbin",
+	self->pipeline = gst_element_factory_make ("playbin3",
 						   "preview-player");
 	if (self->pipeline == NULL) {
 #ifdef NEMO_SMPL
-		show_media_error (self, _("The GStreamer playbin plugin is unavailable."));
+		show_media_error (self, _("The GStreamer playbin3 plugin is unavailable."));
 #else
 		g_warning ("Preview pane: failed to create playbin element");
 		show_info_preview (self, file);
@@ -1302,6 +1330,9 @@ load_media_preview (NemoPreviewPane *self,
 
 #ifdef NEMO_SMPL
 	self->media_is_audio = is_audio;
+	self->media_async_done = FALSE;
+	self->media_streams_selected = FALSE;
+	self->media_has_video = FALSE;
 	self->media_load_timeout_id = g_timeout_add_seconds (
 		NEMO_PREVIEW_MEDIA_LOAD_SECONDS, media_load_timed_out, self);
 	if (!request_video_state (self, GST_STATE_PAUSED))
